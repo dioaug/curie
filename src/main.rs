@@ -2,11 +2,13 @@ mod text_input;
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::time::Duration;
 
 use gpui::{
-    App, Application, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, ScrollHandle, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, rgb, rgba, size, transparent_black,
+    Animation, AnimationExt, AnyElement, App, Application, Bounds, Context, Entity, FocusHandle,
+    Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, ScrollHandle, SharedString,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*,
+    pulsating_between, px, rgb, rgba, size, transparent_black,
 };
 use text_input::{Submit, TextInput};
 
@@ -89,6 +91,10 @@ struct TodoApp {
     /// Where the Visual selection started; it spans from here to `cursor`.
     visual_anchor: usize,
     list_scroll: ScrollHandle,
+    /// Where the next task from the floating input is inserted.
+    new_task_index: usize,
+    /// The floating input's text, mirrored so the ghost row can show it.
+    ghost_text: SharedString,
     /// Index of the task whose delete button is under the pointer. Tracked by
     /// hand because gpui's `.hover()` can't change text color: text is laid out
     /// before hover state is known, so only paint-time styles (like the
@@ -110,14 +116,29 @@ impl TodoApp {
             cx.subscribe(&new_task_input, |this, input, Submit(text), cx| {
                 let text = text.trim();
                 if !text.is_empty() {
-                    this.tasks.push(Task {
-                        text: text.to_owned(),
-                        done: false,
-                    });
-                    this.move_cursor(this.tasks.len() - 1);
+                    let index = this.new_task_index.min(this.tasks.len());
+                    this.tasks.insert(
+                        index,
+                        Task {
+                            text: text.to_owned(),
+                            done: false,
+                        },
+                    );
+                    this.cursor = index;
+                    // The next one goes below this one, like Vim's o/O.
+                    this.new_task_index = index + 1;
+                    this.list_scroll.scroll_to_item(this.new_task_index);
                 }
                 input.update(cx, |input, cx| input.clear(cx));
                 cx.notify();
+            }),
+            // Only re-render on text changes, not on every cursor blink.
+            cx.observe(&new_task_input, |this, input, cx| {
+                let text = input.read(cx).text();
+                if *text != this.ghost_text {
+                    this.ghost_text = text.clone();
+                    cx.notify();
+                }
             }),
             // Enter in the editor saves and goes back to Normal.
             cx.subscribe_in(&editor, window, |this, _, _: &Submit, window, cx| {
@@ -148,6 +169,8 @@ impl TodoApp {
             cursor: 0,
             visual_anchor: 0,
             list_scroll: ScrollHandle::new(),
+            new_task_index: 0,
+            ghost_text: SharedString::default(),
             hovered_delete: None,
             _subscriptions,
         }
@@ -256,7 +279,15 @@ impl TodoApp {
             ("i" | "a", false) if has_tasks && self.mode == Mode::Normal => {
                 self.enter_mode(Mode::Edit, window, cx)
             }
-            ("o", false) => self.enter_mode(Mode::New, window, cx),
+            ("o", shift) => {
+                self.new_task_index = match (has_tasks, shift) {
+                    (false, _) => 0,
+                    (true, true) => self.cursor,
+                    (true, false) => self.cursor + 1,
+                };
+                self.list_scroll.scroll_to_item(self.new_task_index);
+                self.enter_mode(Mode::New, window, cx);
+            }
             ("v", false) if self.mode == Mode::Visual => self.enter_mode(Mode::Normal, window, cx),
             ("v", false) if has_tasks => self.enter_mode(Mode::Visual, window, cx),
             ("escape", _) => self.enter_mode(Mode::Normal, window, cx),
@@ -277,6 +308,30 @@ impl TodoApp {
     }
 }
 
+fn checkbox(done: bool, line_height: Pixels) -> impl IntoElement {
+    let checkbox = div()
+        .size_5()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .map(|d| {
+            if done {
+                d.bg(rgb(ACCENT)).text_color(rgb(0x1e1e1e)).child("✓")
+            } else {
+                d.border_1().border_color(rgb(0x8a8a8a))
+            }
+        });
+    // One text line tall, so the checkbox lines up with the first line of a
+    // task that wraps.
+    div()
+        .flex_none()
+        .h(line_height)
+        .flex()
+        .items_center()
+        .child(checkbox)
+}
+
 impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let line_height = window.line_height();
@@ -286,27 +341,7 @@ impl Render for TodoApp {
 
         let items = self.tasks.iter().enumerate().map(|(i, task)| {
             // Display only: clicks are handled by the whole row below.
-            let checkbox = div()
-                .size_5()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_sm()
-                .map(|d| {
-                    if task.done {
-                        d.bg(rgb(ACCENT)).text_color(rgb(0x1e1e1e)).child("✓")
-                    } else {
-                        d.border_1().border_color(rgb(0x8a8a8a))
-                    }
-                });
-            // One text line tall, so the checkbox lines up with the first line
-            // of a task that wraps.
-            let checkbox = div()
-                .flex_none()
-                .h(line_height)
-                .flex()
-                .items_center()
-                .child(checkbox);
+            let checkbox = checkbox(task.done, line_height);
 
             let editing = self.mode == Mode::Edit && i == self.cursor;
             let label = div()
@@ -412,6 +447,60 @@ impl Render for TodoApp {
                 .child(delete)
         });
 
+        let mut rows: Vec<AnyElement> = items.map(IntoElement::into_any_element).collect();
+        if self.mode == Mode::New {
+            let text = if self.ghost_text.is_empty() {
+                SharedString::from("New task")
+            } else {
+                self.ghost_text.clone()
+            };
+            // Faded piece by piece instead of as a whole row, so the pulsing
+            // square stays at full opacity.
+            let ghost_checkbox = div()
+                .flex_none()
+                .h(line_height)
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .size_5()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(rgba(0x8a8a8a66))
+                        .child(
+                            div()
+                                .size_2p5()
+                                .rounded_xs()
+                                .bg(rgb(ACCENT))
+                                .with_animation(
+                                    "adding-todo-pulse",
+                                    Animation::new(Duration::from_millis(1500))
+                                        .repeat()
+                                        .with_easing(pulsating_between(0.2, 1.0)),
+                                    |square, alpha| square.opacity(alpha),
+                                ),
+                        ),
+                );
+            let ghost = div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(transparent_black())
+                .child(ghost_checkbox)
+                .child(div().flex_1().min_w_0().opacity(0.4).child(text));
+            rows.insert(
+                self.new_task_index.min(rows.len()),
+                ghost.into_any_element(),
+            );
+        }
+
         let header = div()
             .flex()
             .items_center()
@@ -482,8 +571,8 @@ impl Render for TodoApp {
                     .flex()
                     .flex_col()
                     .overflow_y_scroll()
-                    .children(items)
-                    .when(self.tasks.is_empty(), |d| {
+                    .children(rows)
+                    .when(self.tasks.is_empty() && self.mode != Mode::New, |d| {
                         d.child(
                             div()
                                 .text_color(rgb(0x7a7a7a))

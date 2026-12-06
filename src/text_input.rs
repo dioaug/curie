@@ -1,8 +1,4 @@
 //! A single-line text input, adapted from gpui's `examples/input.rs`.
-//!
-//! Supports mouse selection (click, drag, shift+click, double-click for a word,
-//! triple-click for everything), keyboard selection, clipboard, IME composition,
-//! a blinking cursor, and horizontal scrolling that keeps the cursor in view.
 //! Emits [`Submit`] on Enter.
 
 use std::ops::Range;
@@ -44,7 +40,7 @@ actions!(
     ]
 );
 
-/// Registers the input's key bindings. Call once at startup.
+/// Call once at startup.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, Some(CONTEXT)),
@@ -118,6 +114,7 @@ pub struct TextInput {
     scroll_x: Pixels,
     cursor_visible: bool,
     _blink_task: Task<()>,
+    plain: bool,
 }
 
 impl EventEmitter<Submit> for TextInput {}
@@ -138,17 +135,37 @@ impl TextInput {
             scroll_x: px(0.),
             cursor_visible: true,
             _blink_task: Task::ready(()),
+            plain: false,
         };
         this.restart_blink(cx);
         this
     }
 
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.content = SharedString::default();
-        self.selected_range = 0..0;
+    /// Draws the input as bare text, without its box, e.g. for editing text
+    /// in place.
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
+    }
+
+    pub fn text(&self) -> &SharedString {
+        &self.content
+    }
+
+    /// Replaces the text and puts the cursor at the end.
+    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.content = text.into();
+        let end = self.content.len();
+        self.selected_range = end..end;
         self.selection_reversed = false;
         self.marked_range = None;
+        self.scroll_x = px(0.);
         self.restart_blink(cx);
+        cx.notify();
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.set_text("", cx);
     }
 
     /// Shows the cursor and restarts the blink timer, so the cursor stays
@@ -273,9 +290,6 @@ impl TextInput {
         self.is_selecting = false;
     }
 
-    /// Extends the selection while dragging. Registered at the window level
-    /// (see `TextElement::paint`) so the drag keeps working when the pointer
-    /// leaves the input's bounds.
     fn on_drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if !self.is_selecting {
             return;
@@ -573,7 +587,6 @@ impl EntityInputHandler for TextInput {
     }
 }
 
-/// Custom element that shapes and paints the text, selection and cursor.
 struct TextElement {
     input: Entity<TextInput>,
 }
@@ -713,7 +726,6 @@ impl Element for TextElement {
         );
         self.input.update(cx, |input, _| input.scroll_x = scroll_x);
 
-        // Where x = 0 of the shaped line lands on screen.
         let origin_x = bounds.left() - scroll_x;
 
         let (selection, cursor) = if selected_range.is_empty() {
@@ -832,12 +844,14 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .w_full()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(crate::ACCENT))
-            .bg(rgb(0x2a2a2a))
+            .when(!self.plain, |d| {
+                d.px_3()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(crate::ACCENT))
+                    .bg(rgb(0x2a2a2a))
+            })
             .overflow_hidden()
             .child(TextElement { input: cx.entity() })
     }

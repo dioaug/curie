@@ -1,17 +1,74 @@
 mod text_input;
 
+use std::borrow::Cow;
+use std::ops::Range;
+
 use gpui::{
-    App, Application, Bounds, Context, Entity, Focusable, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+    App, Application, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla,
+    KeyDownEvent, MouseButton, ScrollHandle, Subscription, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, prelude::*, px, rgb, rgba, size, transparent_black,
 };
 use text_input::{Submit, TextInput};
 
-/// The app's accent color: checked boxes, the input border, cursor and selection.
+const APP_TITLE: &str = "Curie";
+
+const FONT_FAMILY: &str = "Roboto";
+const FONTS: [&[u8]; 2] = [
+    include_bytes!("../assets/fonts/Roboto-Regular.ttf"),
+    include_bytes!("../assets/fonts/Roboto-Bold.ttf"),
+];
+
 pub const ACCENT: u32 = 0x90ff40;
+
+const HOVER_COLOR: u32 = 0x2c2c2c;
+
+const NORMAL_MODE_COLOR: u32 = HOVER_COLOR;
+const EDIT_MODE_COLOR: u32 = ACCENT;
+const VISUAL_MODE_COLOR: u32 = 0xc678dd;
+const NEW_MODE_COLOR: u32 = 0xe5c07b;
 
 /// Hover group name for a task row; each row's delete button reacts only to
 /// hovering its own row (the nearest ancestor with this name).
 const TASK_ROW: &str = "task-row";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Normal,
+    Edit,
+    Visual,
+    New,
+}
+
+impl Mode {
+    fn label(self) -> &'static str {
+        match self {
+            Mode::Normal => "NORMAL",
+            Mode::Edit => "EDIT",
+            Mode::Visual => "VISUAL",
+            Mode::New => "NEW",
+        }
+    }
+
+    fn color(self) -> u32 {
+        match self {
+            Mode::Normal => NORMAL_MODE_COLOR,
+            Mode::Edit => EDIT_MODE_COLOR,
+            Mode::Visual => VISUAL_MODE_COLOR,
+            Mode::New => NEW_MODE_COLOR,
+        }
+    }
+
+    fn text_color(self) -> u32 {
+        match self {
+            Mode::Normal => 0xe6e6e6,
+            _ => 0x1e1e1e,
+        }
+    }
+
+    fn is_typing(self) -> bool {
+        matches!(self, Mode::Edit | Mode::New)
+    }
+}
 
 struct Task {
     text: String,
@@ -19,42 +76,204 @@ struct Task {
 }
 
 struct TodoApp {
-    input: Entity<TextInput>,
+    /// Focused in Normal and Visual mode, so the list receives key presses.
+    focus_handle: FocusHandle,
+    new_task_input: Entity<TextInput>,
+    /// The in-place editor shown in the cursor's row (Edit mode).
+    editor: Entity<TextInput>,
     tasks: Vec<Task>,
+    mode: Mode,
+    /// The highlighted task in Normal/Visual mode, and the one being edited
+    /// in Edit mode.
+    cursor: usize,
+    /// Where the Visual selection started; it spans from here to `cursor`.
+    visual_anchor: usize,
+    list_scroll: ScrollHandle,
     /// Index of the task whose delete button is under the pointer. Tracked by
     /// hand because gpui's `.hover()` can't change text color: text is laid out
     /// before hover state is known, so only paint-time styles (like the
     /// background) react to it.
     hovered_delete: Option<usize>,
-    _submit: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl TodoApp {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new("Type a task and press Enter…", cx));
-        let _submit = cx.subscribe(&input, |this, input, Submit(text), cx| {
-            let text = text.trim();
-            if !text.is_empty() {
-                this.tasks.push(Task {
-                    text: text.to_owned(),
-                    done: false,
-                });
-            }
-            input.update(cx, |input, cx| input.clear(cx));
-            cx.notify();
-        });
-        window.focus(&input.focus_handle(cx));
+        let focus_handle = cx.focus_handle();
+        let new_task_input = cx.new(|cx| TextInput::new("Type a task and press Enter…", cx));
+        let editor = cx.new(|cx| TextInput::new("Task", cx).plain());
+        let new_task_focus = new_task_input.focus_handle(cx);
+
+        let _subscriptions = vec![
+            // Enter in the floating input adds a task; the input stays open
+            // so several can be added in a row.
+            cx.subscribe(&new_task_input, |this, input, Submit(text), cx| {
+                let text = text.trim();
+                if !text.is_empty() {
+                    this.tasks.push(Task {
+                        text: text.to_owned(),
+                        done: false,
+                    });
+                    this.move_cursor(this.tasks.len() - 1);
+                }
+                input.update(cx, |input, cx| input.clear(cx));
+                cx.notify();
+            }),
+            // Enter in the editor saves and goes back to Normal.
+            cx.subscribe_in(&editor, window, |this, _, _: &Submit, window, cx| {
+                this.enter_mode(Mode::Normal, window, cx);
+            }),
+            cx.on_focus(&new_task_focus, window, |this, _, cx| {
+                this.mode = Mode::New;
+                cx.notify();
+            }),
+            // Clicking outside a text field (on empty space) leaves Edit/New
+            // mode, keeping any edit.
+            cx.on_focus(&focus_handle, window, |this, _, cx| {
+                if this.mode.is_typing() {
+                    this.save_edit(cx);
+                    this.mode = Mode::Normal;
+                    cx.notify();
+                }
+            }),
+        ];
+
+        window.focus(&focus_handle);
         Self {
-            input,
+            focus_handle,
+            new_task_input,
+            editor,
             tasks: Vec::new(),
+            mode: Mode::Normal,
+            cursor: 0,
+            visual_anchor: 0,
+            list_scroll: ScrollHandle::new(),
             hovered_delete: None,
-            _submit,
+            _subscriptions,
         }
     }
 
-    /// Keep typing focus in the input after clicking a task's buttons.
-    fn refocus_input(&self, window: &mut Window, cx: &App) {
-        window.focus(&self.input.focus_handle(cx));
+    fn enter_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        // Leaving Edit mode, by any route, keeps the edit (like Vim).
+        if mode != Mode::Edit {
+            self.save_edit(cx);
+        }
+        match mode {
+            Mode::Edit => {
+                let Some(task) = self.tasks.get(self.cursor) else {
+                    return;
+                };
+                let text = task.text.clone();
+                self.editor
+                    .update(cx, |editor, cx| editor.set_text(text, cx));
+                window.focus(&self.editor.focus_handle(cx));
+            }
+            Mode::New => window.focus(&self.new_task_input.focus_handle(cx)),
+            Mode::Normal | Mode::Visual => window.focus(&self.focus_handle),
+        }
+        if mode == Mode::Visual {
+            self.visual_anchor = self.cursor;
+        }
+        self.mode = mode;
+        cx.notify();
+    }
+
+    /// Emptying the text keeps the old text rather than deleting the task.
+    fn save_edit(&mut self, cx: &App) {
+        if self.mode != Mode::Edit {
+            return;
+        }
+        let text = self.editor.read(cx).text().trim();
+        if let Some(task) = self.tasks.get_mut(self.cursor)
+            && !text.is_empty()
+        {
+            task.text = text.to_owned();
+        }
+    }
+
+    /// The tasks that Normal/Visual commands act on.
+    fn selection(&self) -> Range<usize> {
+        if self.tasks.is_empty() {
+            return 0..0;
+        }
+        match self.mode {
+            Mode::Visual => {
+                self.cursor.min(self.visual_anchor)..self.cursor.max(self.visual_anchor) + 1
+            }
+            _ => self.cursor..self.cursor + 1,
+        }
+    }
+
+    fn move_cursor(&mut self, index: usize) {
+        self.cursor = index.min(self.tasks.len().saturating_sub(1));
+        self.list_scroll.scroll_to_item(self.cursor);
+    }
+
+    fn clamp_cursor(&mut self) {
+        let last = self.tasks.len().saturating_sub(1);
+        self.cursor = self.cursor.min(last);
+        self.visual_anchor = self.visual_anchor.min(last);
+    }
+
+    /// Marks the selected tasks done, or undone if they all already are.
+    fn toggle_selection(&mut self) {
+        let range = self.selection();
+        let all_done = self.tasks[range.clone()].iter().all(|t| t.done);
+        for task in &mut self.tasks[range] {
+            task.done = !all_done;
+        }
+    }
+
+    fn delete_selection(&mut self) {
+        let range = self.selection();
+        self.cursor = range.start;
+        self.tasks.drain(range);
+        self.clamp_cursor();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &event.keystroke;
+        if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
+            return;
+        }
+        let key = ks.key.as_str();
+
+        // While typing, keys go to the text field; only Esc is ours.
+        if self.mode.is_typing() {
+            if key == "escape" {
+                self.enter_mode(Mode::Normal, window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+
+        let has_tasks = !self.tasks.is_empty();
+        match (key, ks.modifiers.shift) {
+            ("j" | "down", false) => self.move_cursor(self.cursor + 1),
+            ("k" | "up", false) => self.move_cursor(self.cursor.saturating_sub(1)),
+            ("g", false) => self.move_cursor(0),
+            ("g", true) => self.move_cursor(usize::MAX),
+            ("i" | "a", false) if has_tasks && self.mode == Mode::Normal => {
+                self.enter_mode(Mode::Edit, window, cx)
+            }
+            ("o", false) => self.enter_mode(Mode::New, window, cx),
+            ("v", false) if self.mode == Mode::Visual => self.enter_mode(Mode::Normal, window, cx),
+            ("v", false) if has_tasks => self.enter_mode(Mode::Visual, window, cx),
+            ("escape", _) => self.enter_mode(Mode::Normal, window, cx),
+            ("x" | "space" | "enter", false) if has_tasks => {
+                self.toggle_selection();
+                self.enter_mode(Mode::Normal, window, cx);
+            }
+            ("d", false) if has_tasks => {
+                self.delete_selection();
+                self.enter_mode(Mode::Normal, window, cx);
+            }
+            _ => return,
+        }
+        // Mark the key as handled, so e.g. the `i` that switches to Edit mode
+        // isn't also typed into the editor.
+        cx.stop_propagation();
+        cx.notify();
     }
 }
 
@@ -62,6 +281,8 @@ impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let line_height = window.line_height();
         let remaining = self.tasks.iter().filter(|t| !t.done).count();
+        let show_cursor = self.mode != Mode::New && !self.tasks.is_empty();
+        let selection = self.selection();
 
         let items = self.tasks.iter().enumerate().map(|(i, task)| {
             // Display only: clicks are handled by the whole row below.
@@ -87,12 +308,19 @@ impl Render for TodoApp {
                 .items_center()
                 .child(checkbox);
 
+            let editing = self.mode == Mode::Edit && i == self.cursor;
             let label = div()
                 .flex_1()
                 // Let the label shrink below its text width, so long tasks wrap.
                 .min_w_0()
-                .child(task.text.clone())
-                .when(task.done, |d| d.line_through().text_color(rgb(0x7a7a7a)));
+                .map(|d| {
+                    if editing {
+                        d.child(self.editor.clone())
+                    } else {
+                        d.child(task.text.clone())
+                            .when(task.done, |d| d.line_through().text_color(rgb(0x7a7a7a)))
+                    }
+                });
 
             let delete = div()
                 .id(("delete", i))
@@ -123,13 +351,24 @@ impl Render for TodoApp {
                     // Don't let the click reach the row, which would toggle the
                     // (now removed) task.
                     cx.stop_propagation();
+                    // Finish any edit first: removing a task shifts the indexes.
+                    if this.mode == Mode::Edit {
+                        this.enter_mode(Mode::Normal, window, cx);
+                    }
                     this.tasks.remove(i);
+                    this.clamp_cursor();
                     // The next task slides under the pointer; let its hover
                     // event decide whether it's highlighted.
                     this.hovered_delete = None;
-                    this.refocus_input(window, cx);
                     cx.notify();
                 }));
+
+            // Every row has a border so the cursor's outline doesn't shift layout.
+            let border: Hsla = if show_cursor && i == self.cursor {
+                rgb(ACCENT).into()
+            } else {
+                transparent_black()
+            };
 
             div()
                 .id(("task", i))
@@ -140,11 +379,32 @@ impl Render for TodoApp {
                 .px_2()
                 .py_1()
                 .rounded_md()
+                .border_1()
+                .border_color(border)
+                .when(self.mode == Mode::Visual && selection.contains(&i), |d| {
+                    d.bg(rgba(ACCENT << 8 | 0x26)) // accent at 15% opacity
+                })
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(0x2c2c2c)))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .map(|d| {
+                    if editing {
+                        d.bg(rgb(0x121212))
+                    } else {
+                        d.hover(|style| style.bg(rgb(HOVER_COLOR)))
+                    }
+                })
+                // Stop the click from moving focus to the app, so clicking a
+                // task doesn't change the mode.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.mode == Mode::Edit {
+                        // Clicks inside the editor's row are for the editor.
+                        if i == this.cursor {
+                            return;
+                        }
+                    } else {
+                        this.cursor = i;
+                    }
                     this.tasks[i].done = !this.tasks[i].done;
-                    this.refocus_input(window, cx);
                     cx.notify();
                 }))
                 .child(checkbox)
@@ -152,23 +412,15 @@ impl Render for TodoApp {
                 .child(delete)
         });
 
-        div()
-            .size_full()
+        let header = div()
             .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .bg(rgb(0x1e1e1e))
-            .text_color(rgb(0xe6e6e6))
-            .child(self.input.clone())
+            .items_center()
+            .justify_between()
             .child(
                 div()
-                    .id("tasks")
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .children(items),
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child(APP_TITLE),
             )
             .when(!self.tasks.is_empty(), |d| {
                 d.child(
@@ -177,12 +429,79 @@ impl Render for TodoApp {
                         .text_color(rgb(0x9a9a9a))
                         .child(format!("{remaining} of {} remaining", self.tasks.len())),
                 )
-            })
+            });
+
+        let mode_indicator = div().flex().child(
+            div()
+                .px_2()
+                .rounded_sm()
+                .bg(rgb(self.mode.color()))
+                .text_color(rgb(self.mode.text_color()))
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .child(self.mode.label()),
+        );
+
+        // Clicking outside it focuses the app, which switches back to Normal
+        // and hides it.
+        let floating_input = div()
+            .absolute()
+            .top_4()
+            .left_0()
+            .right_0()
+            .px_4()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(480.))
+                    .rounded_md()
+                    .shadow_lg()
+                    .child(self.new_task_input.clone()),
+            );
+
+        div()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .bg(rgb(0x1e1e1e))
+            .font_family(FONT_FAMILY)
+            .text_color(rgb(0xe6e6e6))
+            .child(header)
+            .child(
+                div()
+                    .id("tasks")
+                    .track_scroll(&self.list_scroll)
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .children(items)
+                    .when(self.tasks.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_color(rgb(0x7a7a7a))
+                                .child("No tasks yet. Press o to add one."),
+                        )
+                    }),
+            )
+            .child(mode_indicator)
+            // Last child, so it paints (and takes clicks) above everything else.
+            .when(self.mode == Mode::New, |d| d.child(floating_input))
     }
 }
 
 fn main() {
     Application::new().run(|cx: &mut App| {
+        cx.text_system()
+            .add_fonts(FONTS.into_iter().map(Cow::Borrowed).collect())
+            .expect("bundled fonts should load");
         text_input::bind_keys(cx);
 
         cx.on_window_closed(|cx| {
@@ -197,7 +516,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Curie".into()),
+                    title: Some(APP_TITLE.into()),
                     ..Default::default()
                 }),
                 ..Default::default()

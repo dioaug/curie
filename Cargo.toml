@@ -1,0 +1,13 @@
+[package]
+name = "curie"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui = "0.2.2"
+unicode-segmentation = "1.13.3"
+
+# xattr 0.2.3 (pulled in by gpui) uses libc::ENOATTR, which newer libc
+# no longer defines on Linux; the vendored copy uses ENODATA (same value).
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }

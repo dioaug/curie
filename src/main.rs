@@ -8,10 +8,10 @@ use std::time::Duration;
 use colors::{ACCENT, selection, surface};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Application, AssetSource, Bounds, ClickEvent,
-    Context, Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
-    MouseButton, Pixels, Point, ScrollHandle, SharedString, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, prelude::*, pulsating_between, px, rgb, rgba, size, svg,
-    transparent_black,
+    Context, DispatchPhase, Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollHandle, SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    canvas, div, prelude::*, pulsating_between, px, rgb, rgba, size, svg, transparent_black,
 };
 use text_input::{Submit, TextInput};
 
@@ -136,6 +136,58 @@ impl Render for NoDragPreview {
     }
 }
 
+/// A selection box being drawn with the mouse.
+struct BoxSelect {
+    start: Point<Pixels>,
+    current: Point<Pixels>,
+    /// Set once the pointer has moved far enough, so a plain click on empty
+    /// space doesn't select anything.
+    active: bool,
+}
+
+/// How far the pointer has to move before a press becomes a selection box.
+const BOX_SELECT_THRESHOLD: f32 = 4.;
+
+const ROOT_PADDING: Pixels = px(16.);
+
+fn clamp_px(value: Pixels, low: Pixels, high: Pixels) -> Pixels {
+    if value < low {
+        low
+    } else if value > high {
+        high
+    } else {
+        value
+    }
+}
+
+/// Window-level listeners for a selection box drag. Unlike an element's
+/// listeners, these keep hearing the pointer after it leaves the window: while
+/// the button is held, the window still gets its moves and the release.
+fn box_select_listeners(app: Entity<TodoApp>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let on_move = app.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble {
+                    on_move.update(cx, |this, cx| this.box_select_moved(event, window, cx));
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                    app.update(cx, |this, cx| {
+                        if this.box_select.take().is_some() {
+                            cx.notify();
+                        }
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 struct Drag {
     /// Index of the dragged task. It moves through the list as the pointer
     /// passes other rows, so this follows it.
@@ -212,6 +264,7 @@ struct TodoApp {
     /// Same reason as `hovered_delete`.
     hovered_filter: Option<Filter>,
     drag: Option<Drag>,
+    box_select: Option<BoxSelect>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -303,6 +356,7 @@ impl TodoApp {
             hovered_delete: None,
             hovered_filter: None,
             drag: None,
+            box_select: None,
             _subscriptions,
         }
     }
@@ -458,6 +512,131 @@ impl TodoApp {
             self.tasks.remove(i);
         }
         self.clamp_cursor();
+    }
+
+    /// Where each listed task's row is on screen, in list order. Item bounds
+    /// don't include the scroll offset.
+    fn row_bounds(&self) -> Vec<Bounds<Pixels>> {
+        let scroll_y = self.list_scroll.offset().y;
+        (0..self.visible().len())
+            .filter_map(|position| self.list_scroll.bounds_for_item(position))
+            .map(|mut bounds| {
+                bounds.origin.y += scroll_y;
+                bounds
+            })
+            .collect()
+    }
+
+    /// The selection box, kept inside the main band: the full-width band
+    /// around the list. The list fills the band's height.
+    fn box_select_bounds(&self, select: &BoxSelect, window: &Window) -> Bounds<Pixels> {
+        let list = self.list_scroll.bounds();
+        let (left, right) = (px(0.), window.viewport_size().width);
+        let (top, bottom) = (list.top(), list.bottom());
+        let clamp = |point: Point<Pixels>| {
+            Point::new(
+                clamp_px(point.x, left, right),
+                clamp_px(point.y, top, bottom),
+            )
+        };
+        let (a, b) = (clamp(select.start), clamp(select.current));
+        Bounds::from_corners(
+            Point::new(
+                if a.x < b.x { a.x } else { b.x },
+                if a.y < b.y { a.y } else { b.y },
+            ),
+            Point::new(
+                if a.x > b.x { a.x } else { b.x },
+                if a.y > b.y { a.y } else { b.y },
+            ),
+        )
+    }
+
+    fn start_box_select(&mut self, position: Point<Pixels>) {
+        // Only from empty space next to or below the tasks: pressing on a
+        // task toggles or drags it.
+        let list = self.list_scroll.bounds();
+        let in_list_band = position.y >= list.top() && position.y <= list.bottom();
+        let on_row = self.row_bounds().iter().any(|row| row.contains(&position));
+        if self.mode == Mode::Normal && self.drag.is_none() && in_list_band && !on_row {
+            self.box_select = Some(BoxSelect {
+                start: position,
+                current: position,
+                active: false,
+            });
+        }
+    }
+
+    /// Selects (in Visual mode) the rows the box overlaps, anchored at the
+    /// side the box started from.
+    fn update_box_select(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(select) = self.box_select.as_mut() else {
+            return;
+        };
+        select.current = position;
+        if !select.active {
+            let moved = select.current - select.start;
+            if f32::from(moved.x.abs()).max(f32::from(moved.y.abs())) < BOX_SELECT_THRESHOLD {
+                return;
+            }
+            select.active = true;
+        }
+        let downward = select.current.y >= select.start.y;
+        let bounds = self.box_select_bounds(self.box_select.as_ref().unwrap(), window);
+        let touched: Vec<usize> = self
+            .row_bounds()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.left() <= bounds.right()
+                    && row.right() >= bounds.left()
+                    && row.top() <= bounds.bottom()
+                    && row.bottom() >= bounds.top()
+            })
+            .map(|(position, _)| position)
+            .collect();
+        match (touched.first(), touched.last()) {
+            (Some(&first), Some(&last)) => {
+                if self.mode != Mode::Visual {
+                    self.enter_mode(Mode::Visual, window, cx);
+                }
+                (self.visual_anchor, self.cursor) = if downward {
+                    (first, last)
+                } else {
+                    (last, first)
+                };
+            }
+            _ => {
+                if self.mode == Mode::Visual {
+                    self.enter_mode(Mode::Normal, window, cx);
+                }
+            }
+        }
+        self.show_cursor = false;
+        cx.notify();
+    }
+
+    fn box_select_moved(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.box_select.is_none() {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            // Released somewhere we didn't hear about.
+            self.box_select = None;
+            cx.notify();
+            return;
+        }
+        self.update_box_select(event.position, window, cx);
     }
 
     fn start_drag(&mut self, drag: Drag, window: &mut Window, cx: &mut Context<Self>) {
@@ -699,6 +878,8 @@ impl Render for TodoApp {
         let selection = self.selection();
         let cursor_task = match self.mode {
             Mode::Edit => Some(self.editing),
+            // A mouse selection still shows where its cursor end is.
+            Mode::Visual => visible.get(self.cursor).copied(),
             _ if !self.show_cursor => None,
             Mode::New => None,
             _ => visible.get(self.cursor).copied(),
@@ -735,6 +916,25 @@ impl Render for TodoApp {
         };
 
         // Kept within the list vertically, and on its left edge.
+        let selection_box = self
+            .box_select
+            .as_ref()
+            .filter(|select| select.active)
+            .map(|select| {
+                let bounds = self.box_select_bounds(select, window);
+                // The root sits at the window's origin, so window coordinates work.
+                div()
+                    .absolute()
+                    .left(bounds.left())
+                    .top(bounds.top())
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgba(selection::BOX_BORDER))
+                    .bg(rgba(selection::BOX))
+            });
+
         let drag_preview = self.drag.as_ref().map(|drag| {
             let mut top = drag.pointer.y - drag.grab_offset.y;
             if top + drag.height > rows_bottom {
@@ -838,9 +1038,8 @@ impl Render for TodoApp {
             };
 
             let selected = self.in_visual_selection() && selection.contains(&position);
-            let cursor_bar = !self.show_cursor
-                && matches!(self.mode, Mode::Normal | Mode::Visual)
-                && position == self.cursor;
+            let cursor_bar =
+                !self.show_cursor && self.mode == Mode::Normal && position == self.cursor;
             div()
                 // A Visual selection reads as one block: only its outer
                 // corners are rounded.
@@ -1011,9 +1210,6 @@ impl Render for TodoApp {
         }
 
         let header = div()
-            .w_full()
-            .max_w(CONTENT_MAX_WIDTH)
-            .mx_auto()
             .flex()
             .items_center()
             .justify_between()
@@ -1128,12 +1324,7 @@ impl Render for TodoApp {
             .text_xs()
             .font_weight(FontWeight::BOLD)
             .child(self.mode.label());
-        let footer = div()
-            .w_full()
-            .max_w(CONTENT_MAX_WIDTH)
-            .mx_auto()
-            .flex()
-            .child(mode_indicator);
+        let footer = div().flex().child(mode_indicator);
 
         div()
             .track_focus(&self.focus_handle)
@@ -1147,11 +1338,12 @@ impl Render for TodoApp {
             // leaves Visual mode.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     this.show_cursor = false;
                     if this.mode == Mode::Visual {
                         this.enter_mode(Mode::Normal, window, cx);
                     }
+                    this.start_box_select(event.position);
                     cx.notify();
                 }),
             )
@@ -1160,29 +1352,54 @@ impl Render for TodoApp {
             .flex()
             .flex_col()
             .gap_3()
-            .p_4()
             .bg(rgb(surface::BASE))
             .font_family(FONT_FAMILY)
             .text_color(rgb(0xe6e6e6))
-            .child(header)
+            // Three full-width bands, each centring its content at up to
+            // CONTENT_MAX_WIDTH.
             .child(
                 div()
-                    .id("tasks")
-                    .track_scroll(&self.list_scroll)
                     .w_full()
-                    .max_w(CONTENT_MAX_WIDTH)
-                    .mx_auto()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .children(rows)
-                    .when(visible.is_empty() && self.mode != Mode::New, |d| {
-                        d.child(empty_hint)
-                    }),
+                    .px(ROOT_PADDING)
+                    .pt(ROOT_PADDING)
+                    .child(header.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
             )
-            .child(footer)
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    // Lets the list shrink and scroll instead of growing this.
+                    .min_h(px(0.))
+                    .px(ROOT_PADDING)
+                    .flex()
+                    .child(
+                        div()
+                            .id("tasks")
+                            .track_scroll(&self.list_scroll)
+                            .w_full()
+                            .max_w(CONTENT_MAX_WIDTH)
+                            .mx_auto()
+                            .flex()
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .children(rows)
+                            .when(visible.is_empty() && self.mode != Mode::New, |d| {
+                                d.child(empty_hint)
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px(ROOT_PADDING)
+                    .pb(ROOT_PADDING)
+                    .child(footer.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
+            )
             .children(drag_preview)
+            .children(selection_box)
+            .when(self.box_select.is_some(), |d| {
+                d.child(box_select_listeners(cx.entity()))
+            })
             // Last child, so it paints (and takes clicks) above everything else.
             .when(self.mode == Mode::Command, |d| d.child(command_area))
     }

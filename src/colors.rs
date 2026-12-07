@@ -21,4 +21,6 @@ pub mod selection {
     pub const BG: u32 = ACCENT << 8 | 0x12;
     pub const HOVER: u32 = ACCENT << 8 | 0x24;
     pub const MUTED: u32 = 0xffffff0d;
+    pub const BOX: u32 = ACCENT << 8 | 0x1a;
+    pub const BOX_BORDER: u32 = ACCENT << 8 | 0x80;
 }

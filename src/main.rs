@@ -475,8 +475,8 @@ impl TodoApp {
                 self.enter_mode(Mode::New, window, cx);
             }
             (":", _) => self.enter_mode(Mode::Command, window, cx),
-            ("v", false) if self.mode == Mode::Visual => self.enter_mode(Mode::Normal, window, cx),
-            ("v", false) if has_tasks => self.enter_mode(Mode::Visual, window, cx),
+            ("v", _) if self.mode == Mode::Visual => self.enter_mode(Mode::Normal, window, cx),
+            ("v", _) if has_tasks => self.enter_mode(Mode::Visual, window, cx),
             ("escape", _) => self.enter_mode(Mode::Normal, window, cx),
             ("x" | "space" | "enter", false) if has_tasks => {
                 self.toggle_selection();
@@ -610,7 +610,18 @@ impl Render for TodoApp {
                 transparent_black()
             };
 
+            let selected = self.mode == Mode::Visual && selection.contains(&position);
             div()
+                // A Visual selection reads as one block: only its outer
+                // corners are rounded.
+                .map(|d| {
+                    if selected {
+                        d.when(position == selection.start, |d| d.rounded_t_lg())
+                            .when(position + 1 == selection.end, |d| d.rounded_b_lg())
+                    } else {
+                        d.rounded_lg()
+                    }
+                })
                 .id(("task", i))
                 .group(TASK_ROW)
                 .flex()
@@ -618,15 +629,11 @@ impl Render for TodoApp {
                 .gap_3()
                 .px_2()
                 .py_1()
-                .rounded_lg()
                 .border_1()
                 .border_color(border)
-                .when(
-                    self.mode == Mode::Visual && selection.contains(&position),
-                    |d| {
-                        d.bg(rgba(ACCENT << 8 | 0x26)) // accent at 15% opacity
-                    },
-                )
+                .when(selected, |d| {
+                    d.bg(rgba(ACCENT << 8 | 0x12)) // accent at 8% opacity
+                })
                 .cursor_pointer()
                 .map(|d| {
                     if editing {
@@ -703,12 +710,12 @@ impl Render for TodoApp {
                         ),
                 );
             let ghost = div()
+                .rounded_lg()
                 .flex()
                 .items_start()
                 .gap_3()
                 .px_2()
                 .py_1()
-                .rounded_lg()
                 .border_1()
                 .border_color(transparent_black())
                 // Keep focus in the input when clicking elsewhere on the row.

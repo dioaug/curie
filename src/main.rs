@@ -838,6 +838,9 @@ impl Render for TodoApp {
             };
 
             let selected = self.in_visual_selection() && selection.contains(&position);
+            let cursor_bar = !self.show_cursor
+                && matches!(self.mode, Mode::Normal | Mode::Visual)
+                && position == self.cursor;
             div()
                 // A Visual selection reads as one block: only its outer
                 // corners are rounded.
@@ -932,6 +935,20 @@ impl Render for TodoApp {
                     }
                     cx.notify();
                 }))
+                .relative()
+                .when(cursor_bar, |d| {
+                    // Absolutely positioned, so it doesn't move the row's content.
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_3()
+                            .h(px(11.))
+                            .left_0()
+                            .w_1()
+                            .rounded_sm()
+                            .bg(rgba(surface::BORDER_STRONG << 8 | 0x40)), // 25% opacity
+                    )
+                })
                 .child(checkbox)
                 .child(label)
                 .child(delete)
@@ -1126,11 +1143,15 @@ impl Render for TodoApp {
                 this.drag = None;
                 cx.notify();
             }))
-            // Any click, on a task or not, hides the cursor's outline.
+            // Any click, on a task or not, hides the cursor's outline and
+            // leaves Visual mode.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     this.show_cursor = false;
+                    if this.mode == Mode::Visual {
+                        this.enter_mode(Mode::Normal, window, cx);
+                    }
                     cx.notify();
                 }),
             )

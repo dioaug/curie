@@ -545,9 +545,12 @@ impl Render for TodoApp {
                 .rounded_lg()
                 .border_1()
                 .border_color(border)
-                .when(self.mode == Mode::Visual && selection.contains(&position), |d| {
-                    d.bg(rgba(ACCENT << 8 | 0x26)) // accent at 15% opacity
-                })
+                .when(
+                    self.mode == Mode::Visual && selection.contains(&position),
+                    |d| {
+                        d.bg(rgba(ACCENT << 8 | 0x26)) // accent at 15% opacity
+                    },
+                )
                 .cursor_pointer()
                 .map(|d| {
                     if editing {
@@ -642,7 +645,7 @@ impl Render for TodoApp {
                     .flex()
                     .p_0p5()
                     .rounded_lg()
-                    .bg(rgb(0x181818))
+                    .bg(rgb(0x1a1a1a))
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .children(Filter::ALL.map(|filter| {

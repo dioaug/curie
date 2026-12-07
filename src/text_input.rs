@@ -27,8 +27,12 @@ actions!(
         Delete,
         Left,
         Right,
+        WordLeft,
+        WordRight,
         SelectLeft,
         SelectRight,
+        SelectWordLeft,
+        SelectWordRight,
         SelectAll,
         Home,
         End,
@@ -51,6 +55,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", Right, Some(CONTEXT)),
         KeyBinding::new("shift-left", SelectLeft, Some(CONTEXT)),
         KeyBinding::new("shift-right", SelectRight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-left", WordLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-right", WordRight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, Some(CONTEXT)),
         KeyBinding::new("home", Home, Some(CONTEXT)),
         KeyBinding::new("end", End, Some(CONTEXT)),
         KeyBinding::new("shift-home", SelectHome, Some(CONTEXT)),
@@ -77,14 +85,26 @@ fn word_range_at(text: &str, offset: usize) -> Range<usize> {
     last
 }
 
-/// Where Ctrl+Backspace deletes back to from byte `offset`: skips any
-/// whitespace left of the cursor, then the word (or punctuation) before it.
+/// Where Ctrl+Backspace deletes back to, and Ctrl+Left moves to, from byte
+/// `offset`: skips any whitespace left of the cursor, then the word (or
+/// punctuation) before it.
 fn previous_word_start(text: &str, offset: usize) -> usize {
     text[..offset]
         .split_word_bound_indices()
         .rev()
         .find(|(_, segment)| !segment.trim().is_empty())
         .map_or(0, |(start, _)| start)
+}
+
+/// Where Ctrl+Right moves to from byte `offset`; the mirror of
+/// [`previous_word_start`].
+fn next_word_end(text: &str, offset: usize) -> usize {
+    text[offset..]
+        .split_word_bound_indices()
+        .find(|(_, segment)| !segment.trim().is_empty())
+        .map_or(text.len(), |(start, segment)| {
+            offset + start + segment.len()
+        })
 }
 
 /// Emitted when the user presses Enter, carrying the current text.
@@ -210,6 +230,22 @@ impl TextInput {
 
     fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
         self.select_to(self.next_boundary(self.cursor_offset()), cx);
+    }
+
+    fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(previous_word_start(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(next_word_end(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(previous_word_start(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(next_word_end(&self.content, self.cursor_offset()), cx);
     }
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
@@ -834,6 +870,10 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
@@ -894,6 +934,19 @@ mod tests {
         assert_eq!(previous_word_start("   ", 3), 0); // only spaces: delete them all
         assert_eq!(previous_word_start("", 0), 0);
         assert_eq!(previous_word_start("héllo wörld", 13), 7); // multi-byte chars
+    }
+
+    #[test]
+    fn next_word() {
+        let text = "buy oat-milk  now";
+        assert_eq!(next_word_end(text, 0), 3); // "buy"
+        assert_eq!(next_word_end(text, 3), 7); // skips the space, then "oat"
+        assert_eq!(next_word_end(text, 1), 3); // mid-word: "uy"
+        assert_eq!(next_word_end(text, 7), 8); // "-"
+        assert_eq!(next_word_end(text, 12), 17); // skips spaces, then "now"
+        assert_eq!(next_word_end("   ", 0), 3); // only spaces: skip them all
+        assert_eq!(next_word_end(text, text.len()), text.len());
+        assert_eq!(next_word_end("héllo wörld", 0), 6); // multi-byte chars
     }
 
     #[test]

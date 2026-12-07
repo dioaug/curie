@@ -5,10 +5,10 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Application, Bounds, Context, Entity, FocusHandle,
-    Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, ScrollHandle, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, pulsating_between, px,
-    rgb, rgba, size, transparent_black,
+    Animation, AnimationExt, AnyElement, App, Application, Bounds, ClickEvent, Context, Entity,
+    FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*,
+    pulsating_between, px, rgb, rgba, size, transparent_black,
 };
 use text_input::{Submit, TextInput};
 
@@ -125,6 +125,13 @@ struct TodoApp {
     cursor: usize,
     /// Where the Visual selection started; it spans from here to `cursor`.
     visual_anchor: usize,
+    /// The cursor's outline shows only while the keyboard is in use (or a
+    /// task is being edited); a mouse click hides it until the next key press.
+    show_cursor: bool,
+    /// A task toggled by mouse stays listed even if the filter now hides it,
+    /// until the next key press or click elsewhere, so the second click of a
+    /// double-click lands on the same task.
+    pinned: Option<usize>,
     /// Index into `tasks` of the task being edited. Kept apart from `cursor`
     /// because toggling another task while editing can shift positions in a
     /// filtered list.
@@ -145,9 +152,9 @@ struct TodoApp {
 impl TodoApp {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        let new_task_input = cx.new(|cx| TextInput::new("New task", cx).plain());
+        let new_task_input = cx.new(|cx| TextInput::new("New task", cx).plain().wrap());
         let command_input = cx.new(|cx| TextInput::new("Type a command…", cx));
-        let editor = cx.new(|cx| TextInput::new("Task", cx).plain());
+        let editor = cx.new(|cx| TextInput::new("Task", cx).plain().wrap());
         let new_task_focus = new_task_input.focus_handle(cx);
         let command_focus = command_input.focus_handle(cx);
 
@@ -221,6 +228,8 @@ impl TodoApp {
             filter: Filter::All,
             cursor: 0,
             visual_anchor: 0,
+            show_cursor: true,
+            pinned: None,
             editing: 0,
             list_scroll: ScrollHandle::new(),
             new_task_index: 0,
@@ -278,8 +287,38 @@ impl TodoApp {
     /// Indexes into `tasks` of the tasks the current filter shows, in order.
     fn visible(&self) -> Vec<usize> {
         (0..self.tasks.len())
-            .filter(|&i| self.filter.matches(&self.tasks[i]))
+            .filter(|&i| {
+                self.filter.matches(&self.tasks[i])
+                    || self.pinned == Some(i)
+                    // Toggling the task being edited mustn't hide its editor.
+                    || (self.mode == Mode::Edit && self.editing == i)
+            })
             .collect()
+    }
+
+    /// Unpinning can remove a row, so keep the cursor and anchor on the same
+    /// tasks (or the next ones still listed).
+    fn unpin(&mut self) {
+        if self.pinned.is_none() {
+            return;
+        }
+        let before = self.visible();
+        self.pinned = None;
+        let after = self.visible();
+        let remap = |position: usize| {
+            before.get(position).map_or(after.len(), |&task| {
+                after.iter().position(|&i| i >= task).unwrap_or(after.len())
+            })
+        };
+        self.cursor = remap(self.cursor);
+        self.visual_anchor = remap(self.visual_anchor);
+        self.clamp_cursor();
+    }
+
+    fn move_cursor_to_task(&mut self, task: usize) {
+        if let Some(position) = self.visible().iter().position(|&i| i == task) {
+            self.cursor = position;
+        }
     }
 
     /// Positions in the filtered list that Normal/Visual commands act on.
@@ -338,6 +377,7 @@ impl TodoApp {
             self.enter_mode(Mode::Normal, window, cx);
         }
         let current = self.visible().get(self.cursor).copied();
+        self.pinned = None;
         self.filter = filter;
         let visible = self.visible();
         self.cursor = current
@@ -349,6 +389,7 @@ impl TodoApp {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.unpin();
         let ks = &event.keystroke;
         let key = ks.key.as_str();
 
@@ -424,6 +465,7 @@ impl TodoApp {
             }
             _ => return,
         }
+        self.show_cursor = true;
         // Mark the key as handled, so e.g. the `i` that switches to Edit mode
         // isn't also typed into the editor.
         cx.stop_propagation();
@@ -462,6 +504,7 @@ impl Render for TodoApp {
         let selection = self.selection();
         let cursor_task = match self.mode {
             Mode::Edit => Some(self.editing),
+            _ if !self.show_cursor => None,
             Mode::New => None,
             _ => visible.get(self.cursor).copied(),
         };
@@ -469,10 +512,19 @@ impl Render for TodoApp {
         // `i` indexes `tasks`; `position` is the row's place in the list.
         let items = visible.iter().enumerate().map(|(position, &i)| {
             let task = &self.tasks[i];
-            // Display only: clicks are handled by the whole row below.
-            let checkbox = checkbox(task.done, line_height);
-
             let editing = self.mode == Mode::Edit && i == self.editing;
+            // Clicks are handled by the whole row below, except in the row
+            // being edited, which ignores them (they're for the editor).
+            let checkbox = div()
+                .id(("checkbox", i))
+                .child(checkbox(task.done, line_height))
+                .when(editing, |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.tasks[i].done = !this.tasks[i].done;
+                        cx.notify();
+                    }))
+                });
             let label = div()
                 .flex_1()
                 // Let the label shrink below its text width, so long tasks wrap.
@@ -519,6 +571,7 @@ impl Render for TodoApp {
                     if this.mode == Mode::Edit {
                         this.enter_mode(Mode::Normal, window, cx);
                     }
+                    this.unpin();
                     this.tasks.remove(i);
                     this.clamp_cursor();
                     // The next task slides under the pointer; let its hover
@@ -562,18 +615,33 @@ impl Render for TodoApp {
                 // Stop the click from moving focus to the app, so clicking a
                 // task doesn't change the mode.
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.mode == Mode::Edit {
-                        // Clicks inside the editor's row are for the editor.
-                        if i == this.editing {
-                            return;
-                        }
-                    } else {
-                        this.cursor = position;
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    // Clicks inside the editor's row are for the editor.
+                    if this.mode == Mode::Edit && i == this.editing {
+                        return;
                     }
-                    this.tasks[i].done = !this.tasks[i].done;
-                    // It may have left the filtered list.
-                    this.clamp_cursor();
+                    if this.mode.is_typing() {
+                        this.enter_mode(Mode::Normal, window, cx);
+                    }
+                    if this.pinned != Some(i) {
+                        this.unpin();
+                    }
+                    match event.click_count() {
+                        1 => {
+                            this.tasks[i].done = !this.tasks[i].done;
+                            this.pinned = Some(i);
+                            this.move_cursor_to_task(i);
+                            this.show_cursor = false;
+                        }
+                        2 => {
+                            // Undo the first click's toggle.
+                            this.tasks[i].done = !this.tasks[i].done;
+                            this.unpin();
+                            this.move_cursor_to_task(i);
+                            this.enter_mode(Mode::Edit, window, cx);
+                        }
+                        _ => {}
+                    }
                     cx.notify();
                 }))
                 .child(checkbox)
@@ -732,6 +800,14 @@ impl Render for TodoApp {
         div()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            // Any click, on a task or not, hides the cursor's outline.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.show_cursor = false;
+                    cx.notify();
+                }),
+            )
             .relative()
             .size_full()
             .flex()

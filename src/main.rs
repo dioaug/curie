@@ -5,9 +5,9 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Application, Bounds, ClickEvent, Context, Div,
-    DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton,
-    Pixels, Point, ScrollHandle, Subscription, TitlebarOptions, Window, WindowBounds,
+    AlignSelf, Animation, AnimationExt, AnyElement, App, Application, Bounds, ClickEvent, Context,
+    Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
+    MouseButton, Pixels, Point, ScrollHandle, Subscription, TitlebarOptions, Window, WindowBounds,
     WindowOptions, div, prelude::*, pulsating_between, px, rgb, rgba, size, transparent_black,
 };
 use text_input::{Submit, TextInput};
@@ -1001,18 +1001,21 @@ impl Render for TodoApp {
                     ),
             );
 
-        let mode_indicator = div().flex().child(
-            div()
-                .px_2()
-                .rounded_md()
-                .bg(rgb(self.mode.color()))
-                .text_color(rgb(self.mode.text_color()))
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                // Invisible rather than removed, so the list doesn't resize.
-                .when(self.mode == Mode::Command, |d| d.invisible())
-                .child(self.mode.label()),
-        );
+        let mode_indicator = div()
+            // Only as wide as its text; the root column would stretch it.
+            .map(|mut d| {
+                d.style().align_self = Some(AlignSelf::FlexStart);
+                d
+            })
+            .px_2()
+            .rounded_md()
+            .bg(rgb(self.mode.color()))
+            .text_color(rgb(self.mode.text_color()))
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            // Invisible rather than removed, so the list doesn't resize.
+            .when(self.mode == Mode::Command, |d| d.invisible())
+            .child(self.mode.label());
 
         div()
             .track_focus(&self.focus_handle)

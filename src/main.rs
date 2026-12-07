@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Duration;
 
-use colors::{ACCENT, surface};
+use colors::{ACCENT, selection, surface};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Application, AssetSource, Bounds, ClickEvent,
     Context, Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
@@ -789,38 +789,41 @@ impl Render for TodoApp {
                 } else {
                     rgb(0xffffff)
                 })
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(0x4a2a2e)))
-                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if *hovered {
-                        this.hovered_delete = Some(i);
-                    } else if this.hovered_delete == Some(i) {
-                        this.hovered_delete = None;
-                    }
-                    cx.notify();
-                }))
                 // Hidden (but still taking up space, so the row doesn't shift)
-                // until the pointer is over its row.
+                // until the pointer is over its row; always while it's edited.
                 .invisible()
-                .group_hover(TASK_ROW, |style| style.visible())
                 .flex_none()
                 .child("✕")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    // Don't let the click reach the row, which would toggle the
-                    // (now removed) task.
-                    cx.stop_propagation();
-                    // Finish any edit first: removing a task shifts the indexes.
-                    if this.mode == Mode::Edit {
-                        this.enter_mode(Mode::Normal, window, cx);
-                    }
-                    this.unpin();
-                    this.tasks.remove(i);
-                    this.clamp_cursor();
-                    // The next task slides under the pointer; let its hover
-                    // event decide whether it's highlighted.
-                    this.hovered_delete = None;
-                    cx.notify();
-                }));
+                .when(!editing, |d| {
+                    d.group_hover(TASK_ROW, |style| style.visible())
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(0x4a2a2e)))
+                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                            if *hovered {
+                                this.hovered_delete = Some(i);
+                            } else if this.hovered_delete == Some(i) {
+                                this.hovered_delete = None;
+                            }
+                            cx.notify();
+                        }))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            // Don't let the click reach the row, which would
+                            // toggle the (now removed) task.
+                            cx.stop_propagation();
+                            // Finish any edit first: removing a task shifts the
+                            // indexes.
+                            if this.mode == Mode::Edit {
+                                this.enter_mode(Mode::Normal, window, cx);
+                            }
+                            this.unpin();
+                            this.tasks.remove(i);
+                            this.clamp_cursor();
+                            // The next task slides under the pointer; let its
+                            // hover event decide whether it's highlighted.
+                            this.hovered_delete = None;
+                            cx.notify();
+                        }))
+                });
 
             // Every row has a border so the cursor's outline doesn't shift layout.
             let border: Hsla = if cursor_task == Some(i) {
@@ -880,15 +883,17 @@ impl Render for TodoApp {
                 .border_color(border)
                 .when(selected, |d| {
                     if self.mode == Mode::Command {
-                        d.bg(rgba(0xffffff0d)) // white at 5% opacity
+                        d.bg(rgba(selection::MUTED))
                     } else {
-                        d.bg(rgba(ACCENT << 8 | 0x12)) // accent at 7% opacity
+                        d.bg(rgba(selection::BG))
                     }
                 })
                 .cursor_pointer()
                 .map(|d| {
                     if editing {
                         d.bg(rgb(surface::SUNKEN))
+                    } else if selected {
+                        d.hover(|style| style.bg(rgba(selection::HOVER)))
                     } else {
                         d.hover(|style| style.bg(rgb(surface::RAISED)))
                     }

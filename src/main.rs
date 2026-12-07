@@ -7,15 +7,17 @@ use std::time::Duration;
 
 use colors::{ACCENT, surface};
 use gpui::{
-    AlignSelf, Animation, AnimationExt, AnyElement, App, Application, AssetSource, Bounds,
-    ClickEvent, Context, Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle, SharedString, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, pulsating_between, px,
-    rgb, rgba, size, svg, transparent_black,
+    Animation, AnimationExt, AnyElement, App, Application, AssetSource, Bounds, ClickEvent,
+    Context, Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
+    MouseButton, Pixels, Point, ScrollHandle, SharedString, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, prelude::*, pulsating_between, px, rgb, rgba, size, svg,
+    transparent_black,
 };
 use text_input::{Submit, TextInput};
 
 const APP_TITLE: &str = "Curie";
+
+const CONTENT_MAX_WIDTH: Pixels = px(720.);
 
 const FONT_FAMILY: &str = "Roboto";
 const FONTS: [&[u8]; 2] = [
@@ -987,6 +989,9 @@ impl Render for TodoApp {
         }
 
         let header = div()
+            .w_full()
+            .max_w(CONTENT_MAX_WIDTH)
+            .mx_auto()
             .flex()
             .items_center()
             .justify_between()
@@ -1089,11 +1094,6 @@ impl Render for TodoApp {
             );
 
         let mode_indicator = div()
-            // Only as wide as its text; the root column would stretch it.
-            .map(|mut d| {
-                d.style().align_self = Some(AlignSelf::FlexStart);
-                d
-            })
             .px_2()
             .h_6()
             .flex()
@@ -1106,6 +1106,12 @@ impl Render for TodoApp {
             .text_xs()
             .font_weight(FontWeight::BOLD)
             .child(self.mode.label());
+        let footer = div()
+            .w_full()
+            .max_w(CONTENT_MAX_WIDTH)
+            .mx_auto()
+            .flex()
+            .child(mode_indicator);
 
         div()
             .track_focus(&self.focus_handle)
@@ -1137,6 +1143,9 @@ impl Render for TodoApp {
                 div()
                     .id("tasks")
                     .track_scroll(&self.list_scroll)
+                    .w_full()
+                    .max_w(CONTENT_MAX_WIDTH)
+                    .mx_auto()
                     .flex_1()
                     .flex()
                     .flex_col()
@@ -1146,7 +1155,7 @@ impl Render for TodoApp {
                         d.child(empty_hint)
                     }),
             )
-            .child(mode_indicator)
+            .child(footer)
             .children(drag_preview)
             // Last child, so it paints (and takes clicks) above everything else.
             .when(self.mode == Mode::Command, |d| d.child(command_area))

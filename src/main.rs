@@ -1,9 +1,11 @@
+mod colors;
 mod text_input;
 
 use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Duration;
 
+use colors::{ACCENT, surface};
 use gpui::{
     AlignSelf, Animation, AnimationExt, AnyElement, App, Application, AssetSource, Bounds,
     ClickEvent, Context, Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla,
@@ -39,16 +41,6 @@ impl AssetSource for Assets {
     }
 }
 
-pub const ACCENT: u32 = 0x90ff40;
-
-const HOVER_COLOR: u32 = 0x2c2c2c;
-
-const NORMAL_MODE_COLOR: u32 = HOVER_COLOR;
-const EDIT_MODE_COLOR: u32 = ACCENT;
-const VISUAL_MODE_COLOR: u32 = 0xc678dd;
-const NEW_MODE_COLOR: u32 = 0xe5c07b;
-const COMMAND_MODE_COLOR: u32 = 0x2c2c2c;
-
 /// Hover group name for a task row; each row's delete button reacts only to
 /// hovering its own row (the nearest ancestor with this name).
 const TASK_ROW: &str = "task-row";
@@ -75,19 +67,18 @@ impl Mode {
 
     fn color(self) -> u32 {
         match self {
-            Mode::Normal => NORMAL_MODE_COLOR,
-            Mode::Edit => EDIT_MODE_COLOR,
-            Mode::Visual => VISUAL_MODE_COLOR,
-            Mode::New => NEW_MODE_COLOR,
-            Mode::Command => COMMAND_MODE_COLOR,
+            Mode::Normal => colors::NORMAL_MODE,
+            Mode::Edit => colors::EDIT_MODE,
+            Mode::Visual => colors::VISUAL_MODE,
+            Mode::New => colors::NEW_MODE,
+            Mode::Command => colors::COMMAND_MODE,
         }
     }
 
     fn text_color(self) -> u32 {
         match self {
-            Mode::Command => 0xe6e6e6,
-            Mode::Normal => 0xe6e6e6,
-            _ => 0x1e1e1e,
+            Mode::Normal | Mode::Command => 0xe6e6e6,
+            _ => surface::BASE,
         }
     }
 
@@ -162,10 +153,10 @@ fn drag_preview(task: &Task, line_height: Pixels) -> Div {
         .gap_3()
         .px_2()
         .py_1()
-        .border_1()
+        .border_2()
         .border_color(rgb(ACCENT))
         .rounded_lg()
-        .bg(rgb(HOVER_COLOR))
+        .bg(rgb(surface::RAISED))
         .shadow_lg()
         .child(checkbox(task.done, line_height))
         .child(
@@ -657,10 +648,10 @@ fn key_hint(key: &'static str) -> impl IntoElement {
         .justify_center()
         .pt(px(1.))
         .rounded_md()
-        .border_1()
+        .border_2()
         .font_weight(FontWeight::BOLD)
-        .border_color(rgb(0x4a4a4a))
-        .bg(rgb(HOVER_COLOR))
+        .border_color(rgb(surface::BORDER))
+        .bg(rgb(surface::RAISED))
         .text_color(rgb(0xe6e6e6))
         .text_sm()
         .child(key)
@@ -675,10 +666,14 @@ fn checkbox(done: bool, line_height: Pixels) -> impl IntoElement {
         .rounded_sm()
         .map(|d| {
             if done {
-                d.bg(rgb(ACCENT))
-                    .child(svg().path(CHECK_ICON).size_4().text_color(rgb(0x1e1e1e)))
+                d.bg(rgb(ACCENT)).child(
+                    svg()
+                        .path(CHECK_ICON)
+                        .size_4()
+                        .text_color(rgb(surface::BASE)),
+                )
             } else {
-                d.border_1().border_color(rgb(0x8a8a8a))
+                d.border_2().border_color(rgb(surface::BORDER_STRONG))
             }
         });
     // One text line tall, so the checkbox lines up with the first line of a
@@ -829,7 +824,7 @@ impl Render for TodoApp {
             let border: Hsla = if cursor_task == Some(i) {
                 // Muted behind the command input, so it doesn't compete with it.
                 if self.mode == Mode::Command {
-                    rgb(0x3a3a3a).into()
+                    rgb(surface::BORDER_MUTED).into()
                 } else {
                     rgb(ACCENT).into()
                 }
@@ -879,7 +874,7 @@ impl Render for TodoApp {
                 .gap_3()
                 .px_2()
                 .py_1()
-                .border_1()
+                .border_2()
                 .border_color(border)
                 .when(selected, |d| {
                     if self.mode == Mode::Command {
@@ -891,9 +886,9 @@ impl Render for TodoApp {
                 .cursor_pointer()
                 .map(|d| {
                     if editing {
-                        d.bg(rgb(0x121212))
+                        d.bg(rgb(surface::SUNKEN))
                     } else {
-                        d.hover(|style| style.bg(rgb(HOVER_COLOR)))
+                        d.hover(|style| style.bg(rgb(surface::RAISED)))
                     }
                 })
                 // Stop the click from moving focus to the app, so clicking a
@@ -949,8 +944,8 @@ impl Render for TodoApp {
                         .items_center()
                         .justify_center()
                         .rounded_sm()
-                        .border_1()
-                        .border_color(rgba(0x8a8a8a66))
+                        .border_2()
+                        .border_color(rgba(surface::BORDER_STRONG << 8 | 0x66))
                         .child(
                             div()
                                 .size_2p5()
@@ -972,7 +967,7 @@ impl Render for TodoApp {
                 .gap_3()
                 .px_2()
                 .py_1()
-                .border_1()
+                .border_2()
                 .border_color(transparent_black())
                 // Keep focus in the input when clicking elsewhere on the row.
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -1018,7 +1013,7 @@ impl Render for TodoApp {
                             .py_0p5()
                             .rounded_md()
                             .cursor_pointer()
-                            .when(active, |d| d.bg(rgb(HOVER_COLOR)))
+                            .when(active, |d| d.bg(rgb(surface::RAISED)))
                             .text_color(if active || hovered {
                                 rgb(0xffffff)
                             } else {
@@ -1048,7 +1043,7 @@ impl Render for TodoApp {
             // doesn't shift anything.
             .px_2()
             .py_1()
-            .border_1()
+            .border_2()
             .border_color(transparent_black())
             .text_color(rgb(0x7a7a7a))
             .map(|d| {
@@ -1134,7 +1129,7 @@ impl Render for TodoApp {
             .flex_col()
             .gap_3()
             .p_4()
-            .bg(rgb(0x1e1e1e))
+            .bg(rgb(surface::BASE))
             .font_family(FONT_FAMILY)
             .text_color(rgb(0xe6e6e6))
             .child(header)

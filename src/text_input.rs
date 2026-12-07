@@ -911,7 +911,7 @@ impl Element for TextElement {
                 let top = position.y + (line_height - height) / 2.;
                 fill(
                     Bounds::new(point(position.x, top), size(CURSOR_WIDTH, height)),
-                    rgb(crate::ACCENT),
+                    rgb(crate::colors::ACCENT),
                 )
             });
             (Vec::new(), cursor_quad)
@@ -933,7 +933,7 @@ impl Element for TextElement {
                         origin + point(from, y),
                         origin + point(to, y + line_height),
                     ),
-                    rgba(crate::ACCENT << 8 | 0x66), // accent at 40% opacity
+                    rgba(crate::colors::ACCENT << 8 | 0x66), // accent at 40% opacity
                 ));
                 if last {
                     break;
@@ -1038,9 +1038,9 @@ impl Render for TextInput {
                 d.px_3()
                     .py_2()
                     .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(crate::ACCENT))
-                    .bg(rgb(0x2a2a2a))
+                    .border_2()
+                    .border_color(rgb(crate::colors::ACCENT))
+                    .bg(rgb(crate::colors::surface::RAISED))
             })
             .overflow_hidden()
             .child(TextElement { input: cx.entity() })

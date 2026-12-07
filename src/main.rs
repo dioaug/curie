@@ -411,6 +411,29 @@ impl TodoApp {
             return;
         }
 
+        // Moves the cursor's task past its neighbour in the list; with a
+        // filter on, any hidden tasks between them stay where they are.
+        if self.mode == Mode::Normal && only_ctrl && matches!(key, "j" | "k") {
+            let visible = self.visible();
+            let target = if key == "j" {
+                Some(self.cursor + 1)
+            } else {
+                self.cursor.checked_sub(1)
+            };
+            if let (Some(&from), Some((target, &to))) = (
+                visible.get(self.cursor),
+                target.and_then(|t| visible.get(t).map(|task| (t, task))),
+            ) {
+                self.tasks.swap(from, to);
+                self.cursor = target;
+                self.list_scroll.scroll_to_item(self.cursor);
+            }
+            self.show_cursor = true;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+
         if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
             return;
         }
@@ -691,7 +714,14 @@ impl Render for TodoApp {
                 // Keep focus in the input when clicking elsewhere on the row.
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(ghost_checkbox)
-                .child(div().flex_1().min_w_0().child(self.new_task_input.clone()));
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        // 55% opacity.
+                        .text_color(rgba(0xe6e6e68c))
+                        .child(self.new_task_input.clone()),
+                );
             rows.insert(
                 self.new_task_index.min(rows.len()),
                 ghost.into_any_element(),

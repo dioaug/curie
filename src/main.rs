@@ -5,10 +5,10 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Application, Bounds, ClickEvent, Context, Entity,
-    FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*,
-    pulsating_between, px, rgb, rgba, size, transparent_black,
+    Animation, AnimationExt, AnyElement, App, Application, Bounds, ClickEvent, Context, Div,
+    DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton,
+    Pixels, Point, ScrollHandle, Subscription, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, prelude::*, pulsating_between, px, rgb, rgba, size, transparent_black,
 };
 use text_input::{Submit, TextInput};
 
@@ -108,6 +108,55 @@ struct Task {
     done: bool,
 }
 
+/// The value gpui carries while a task row is dragged. Which task it is lives
+/// in `TodoApp::drag`, since the task's index changes as it moves.
+struct DraggedTask;
+
+/// gpui's own drag preview, left empty: the app draws the dragged row itself.
+/// gpui puts its preview at the exact (fractional) pointer position, so
+/// keeping it in the list by correcting that position jittered by a pixel.
+struct NoDragPreview;
+
+impl Render for NoDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+struct Drag {
+    /// Index of the dragged task. It moves through the list as the pointer
+    /// passes other rows, so this follows it.
+    task: usize,
+    /// Where in the row it was grabbed.
+    grab_offset: Point<Pixels>,
+    pointer: Point<Pixels>,
+    /// The row's height, for keeping its copy above the list's bottom.
+    height: Pixels,
+}
+
+/// The copy of a dragged task's row that follows the pointer.
+fn drag_preview(task: &Task, line_height: Pixels) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap_3()
+        .px_2()
+        .py_1()
+        .border_1()
+        .border_color(rgb(ACCENT))
+        .rounded_lg()
+        .bg(rgb(HOVER_COLOR))
+        .shadow_lg()
+        .child(checkbox(task.done, line_height))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .when(task.done, |d| d.line_through().text_color(rgb(0x7a7a7a)))
+                .child(task.text.clone()),
+        )
+}
+
 struct TodoApp {
     /// Focused in Normal and Visual mode, so the list receives key presses.
     focus_handle: FocusHandle,
@@ -146,6 +195,7 @@ struct TodoApp {
     hovered_delete: Option<usize>,
     /// Same reason as `hovered_delete`.
     hovered_filter: Option<Filter>,
+    drag: Option<Drag>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -235,6 +285,7 @@ impl TodoApp {
             new_task_index: 0,
             hovered_delete: None,
             hovered_filter: None,
+            drag: None,
             _subscriptions,
         }
     }
@@ -368,6 +419,61 @@ impl TodoApp {
             self.tasks.remove(i);
         }
         self.clamp_cursor();
+    }
+
+    fn start_drag(&mut self, drag: Drag, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode != Mode::Normal {
+            self.enter_mode(Mode::Normal, window, cx);
+        }
+        self.unpin();
+        let task = drag.task;
+        self.drag = Some(drag);
+        self.move_cursor_to_task(task);
+        self.show_cursor = false;
+        cx.notify();
+    }
+
+    /// Moves the dragged task into `task`'s place once the pointer is past the
+    /// middle of `task`'s row. Waiting for the middle keeps rows of different
+    /// heights from swapping back and forth under the pointer.
+    fn drag_over(
+        &mut self,
+        task: usize,
+        event: &DragMoveEvent<DraggedTask>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        // Every row gets each move event, so this runs a few times per move.
+        drag.pointer = event.event.position;
+        cx.notify();
+        let dragged = drag.task;
+        let pointer = event.event.position;
+        if task == dragged || !event.bounds.contains(&pointer) {
+            return;
+        }
+        let visible = self.visible();
+        let (Some(from), Some(to)) = (
+            visible.iter().position(|&i| i == dragged),
+            visible.iter().position(|&i| i == task),
+        ) else {
+            return;
+        };
+        let middle = event.bounds.center().y;
+        if (to > from && pointer.y < middle) || (to < from && pointer.y > middle) {
+            return;
+        }
+        // Removing first shifts the tasks after `dragged`, so inserting at
+        // `task` lands after it when moving down and before it when moving up.
+        let moved = self.tasks.remove(dragged);
+        self.tasks.insert(task, moved);
+        if let Some(drag) = self.drag.as_mut() {
+            drag.task = task;
+        }
+        self.cursor = to;
+        self.hovered_delete = None;
+        cx.notify();
     }
 
     /// Keeps the cursor on the same task if the new filter shows it, otherwise
@@ -522,6 +628,10 @@ fn checkbox(done: bool, line_height: Pixels) -> impl IntoElement {
 
 impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A drag released outside the window never reaches `on_drop`.
+        if !cx.has_active_drag() {
+            self.drag = None;
+        }
         let line_height = window.line_height();
         let visible = self.visible();
         let selection = self.selection();
@@ -531,6 +641,53 @@ impl Render for TodoApp {
             Mode::New => None,
             _ => visible.get(self.cursor).copied(),
         };
+
+        // Where the rows are on screen, for keeping a dragged row's copy
+        // inside the list. Item bounds don't include the scroll offset.
+        let list_bounds = self.list_scroll.bounds();
+        let scroll_y = self.list_scroll.offset().y;
+        let row_count = self.list_scroll.children_count();
+        let (rows_top, rows_bottom) = match (
+            self.list_scroll.bounds_for_item(0),
+            row_count
+                .checked_sub(1)
+                .and_then(|last| self.list_scroll.bounds_for_item(last)),
+        ) {
+            (Some(first), Some(last)) => {
+                let top = first.top() + scroll_y;
+                let bottom = last.bottom() + scroll_y;
+                (
+                    if top > list_bounds.top() {
+                        top
+                    } else {
+                        list_bounds.top()
+                    },
+                    if bottom < list_bounds.bottom() {
+                        bottom
+                    } else {
+                        list_bounds.bottom()
+                    },
+                )
+            }
+            _ => (list_bounds.top(), list_bounds.bottom()),
+        };
+
+        // Kept within the list vertically, and on its left edge.
+        let drag_preview = self.drag.as_ref().map(|drag| {
+            let mut top = drag.pointer.y - drag.grab_offset.y;
+            if top + drag.height > rows_bottom {
+                top = rows_bottom - drag.height;
+            }
+            if top < rows_top {
+                top = rows_top;
+            }
+            // The root sits at the window's origin, so window coordinates work.
+            drag_preview(&self.tasks[drag.task], line_height)
+                .absolute()
+                .left(list_bounds.left())
+                .top(top)
+                .w(list_bounds.size.width)
+        });
 
         // `i` indexes `tasks`; `position` is the row's place in the list.
         let items = visible.iter().enumerate().map(|(position, &i)| {
@@ -624,6 +781,29 @@ impl Render for TodoApp {
                 })
                 .id(("task", i))
                 .group(TASK_ROW)
+                // Not the row being edited: dragging there selects text.
+                .when(!editing, |d| {
+                    let this = cx.entity();
+                    let height = self
+                        .list_scroll
+                        .bounds_for_item(position)
+                        .map_or(line_height, |row| row.size.height);
+                    d.on_drag(DraggedTask, move |_, grab_offset, window, cx| {
+                        let drag = Drag {
+                            task: i,
+                            grab_offset,
+                            pointer: window.mouse_position(),
+                            height,
+                        };
+                        this.update(cx, |this, cx| this.start_drag(drag, window, cx));
+                        cx.new(|_| NoDragPreview)
+                    })
+                })
+                .on_drag_move(cx.listener(move |this, event, _, cx| this.drag_over(i, event, cx)))
+                // The dragged task's own row stays as a faded placeholder.
+                .when(self.drag.as_ref().is_some_and(|drag| drag.task == i), |d| {
+                    d.opacity(0.4)
+                })
                 .flex()
                 .items_start()
                 .gap_3()
@@ -837,6 +1017,11 @@ impl Render for TodoApp {
         div()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            // Dropping anywhere ends a drag; the task has already moved.
+            .on_drop(cx.listener(|this, _: &DraggedTask, _, cx| {
+                this.drag = None;
+                cx.notify();
+            }))
             // Any click, on a task or not, hides the cursor's outline.
             .on_mouse_down(
                 MouseButton::Left,
@@ -869,6 +1054,7 @@ impl Render for TodoApp {
                     }),
             )
             .child(mode_indicator)
+            .children(drag_preview)
             // Last child, so it paints (and takes clicks) above everything else.
             .when(self.mode == Mode::Command, |d| d.child(command_area))
     }

@@ -5,10 +5,11 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    AlignSelf, Animation, AnimationExt, AnyElement, App, Application, Bounds, ClickEvent, Context,
-    Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
-    MouseButton, Pixels, Point, ScrollHandle, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, prelude::*, pulsating_between, px, rgb, rgba, size, transparent_black,
+    AlignSelf, Animation, AnimationExt, AnyElement, App, Application, AssetSource, Bounds,
+    ClickEvent, Context, Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla,
+    KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle, SharedString, Subscription,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, pulsating_between, px,
+    rgb, rgba, size, svg, transparent_black,
 };
 use text_input::{Submit, TextInput};
 
@@ -20,6 +21,24 @@ const FONTS: [&[u8]; 2] = [
     include_bytes!("../assets/fonts/Roboto-Bold.ttf"),
 ];
 
+const CHECK_ICON: &str = "check.svg";
+
+/// Serves the SVGs that `svg().path(...)` loads, embedded in the binary.
+struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(match path {
+            CHECK_ICON => Some(Cow::Borrowed(include_bytes!("../assets/check.svg"))),
+            _ => None,
+        })
+    }
+
+    fn list(&self, _path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(vec![CHECK_ICON.into()])
+    }
+}
+
 pub const ACCENT: u32 = 0x90ff40;
 
 const HOVER_COLOR: u32 = 0x2c2c2c;
@@ -28,7 +47,7 @@ const NORMAL_MODE_COLOR: u32 = HOVER_COLOR;
 const EDIT_MODE_COLOR: u32 = ACCENT;
 const VISUAL_MODE_COLOR: u32 = 0xc678dd;
 const NEW_MODE_COLOR: u32 = 0xe5c07b;
-const COMMAND_MODE_COLOR: u32 = 0x56b6c2;
+const COMMAND_MODE_COLOR: u32 = 0x2c2c2c;
 
 /// Hover group name for a task row; each row's delete button reacts only to
 /// hovering its own row (the nearest ancestor with this name).
@@ -66,6 +85,7 @@ impl Mode {
 
     fn text_color(self) -> u32 {
         match self {
+            Mode::Command => 0xe6e6e6,
             Mode::Normal => 0xe6e6e6,
             _ => 0x1e1e1e,
         }
@@ -174,6 +194,9 @@ struct TodoApp {
     cursor: usize,
     /// Where the Visual selection started; it spans from here to `cursor`.
     visual_anchor: usize,
+    /// Command mode was entered from Visual mode, so the selection stays
+    /// (shown muted, and for commands to act on).
+    command_from_visual: bool,
     /// The cursor's outline shows only while the keyboard is in use (or a
     /// task is being edited); a mouse click hides it until the next key press.
     show_cursor: bool,
@@ -241,7 +264,7 @@ impl TodoApp {
                 window,
                 |this, input, _: &Submit, window, cx| {
                     input.update(cx, |input, cx| input.clear(cx));
-                    this.enter_mode(Mode::Normal, window, cx);
+                    this.enter_mode(this.mode_after_typing(), window, cx);
                 },
             ),
             // Enter in the editor saves and goes back to Normal.
@@ -261,7 +284,7 @@ impl TodoApp {
             cx.on_focus(&focus_handle, window, |this, _, cx| {
                 if this.mode.is_typing() {
                     this.save_edit(cx);
-                    this.mode = Mode::Normal;
+                    this.mode = this.mode_after_typing();
                     cx.notify();
                 }
             }),
@@ -278,6 +301,7 @@ impl TodoApp {
             filter: Filter::All,
             cursor: 0,
             visual_anchor: 0,
+            command_from_visual: false,
             show_cursor: true,
             pinned: None,
             editing: 0,
@@ -306,15 +330,38 @@ impl TodoApp {
                     .update(cx, |editor, cx| editor.set_text(text, cx));
                 window.focus(&self.editor.focus_handle(cx));
             }
-            Mode::New => window.focus(&self.new_task_input.focus_handle(cx)),
+            Mode::New => {
+                // Text left from last time is selected, so typing replaces it.
+                self.new_task_input
+                    .update(cx, |input, cx| input.select_all_text(cx));
+                window.focus(&self.new_task_input.focus_handle(cx));
+            }
             Mode::Command => window.focus(&self.command_input.focus_handle(cx)),
             Mode::Normal | Mode::Visual => window.focus(&self.focus_handle),
         }
-        if mode == Mode::Visual {
+        // Back from Command mode, the selection is still there.
+        if mode == Mode::Visual && !self.in_visual_selection() {
             self.visual_anchor = self.cursor;
+        }
+        if mode == Mode::Command {
+            self.command_from_visual = self.mode == Mode::Visual;
         }
         self.mode = mode;
         cx.notify();
+    }
+
+    /// Where Esc, Enter or a click elsewhere leads from a text field: back to
+    /// Visual mode if Command mode was opened from it, otherwise Normal.
+    fn mode_after_typing(&self) -> Mode {
+        if self.mode == Mode::Command && self.command_from_visual {
+            Mode::Visual
+        } else {
+            Mode::Normal
+        }
+    }
+
+    fn in_visual_selection(&self) -> bool {
+        self.mode == Mode::Visual || (self.mode == Mode::Command && self.command_from_visual)
     }
 
     /// Emptying the text keeps the old text rather than deleting the task.
@@ -377,11 +424,10 @@ impl TodoApp {
         if self.visible().is_empty() {
             return 0..0;
         }
-        match self.mode {
-            Mode::Visual => {
-                self.cursor.min(self.visual_anchor)..self.cursor.max(self.visual_anchor) + 1
-            }
-            _ => self.cursor..self.cursor + 1,
+        if self.in_visual_selection() {
+            self.cursor.min(self.visual_anchor)..self.cursor.max(self.visual_anchor) + 1
+        } else {
+            self.cursor..self.cursor + 1
         }
     }
 
@@ -547,7 +593,7 @@ impl TodoApp {
         // While typing, keys go to the text field; only Esc is ours.
         if self.mode.is_typing() {
             if key == "escape" {
-                self.enter_mode(Mode::Normal, window, cx);
+                self.enter_mode(self.mode_after_typing(), window, cx);
                 cx.stop_propagation();
             }
             return;
@@ -602,6 +648,24 @@ impl TodoApp {
     }
 }
 
+fn key_hint(key: &'static str) -> impl IntoElement {
+    div()
+        .px_1p5()
+        .h_5()
+        .flex()
+        .items_center()
+        .justify_center()
+        .pt(px(1.))
+        .rounded_md()
+        .border_1()
+        .font_weight(FontWeight::BOLD)
+        .border_color(rgb(0x4a4a4a))
+        .bg(rgb(HOVER_COLOR))
+        .text_color(rgb(0xe6e6e6))
+        .text_sm()
+        .child(key)
+}
+
 fn checkbox(done: bool, line_height: Pixels) -> impl IntoElement {
     let checkbox = div()
         .size_5()
@@ -611,7 +675,8 @@ fn checkbox(done: bool, line_height: Pixels) -> impl IntoElement {
         .rounded_sm()
         .map(|d| {
             if done {
-                d.bg(rgb(ACCENT)).text_color(rgb(0x1e1e1e)).child("✓")
+                d.bg(rgb(ACCENT))
+                    .child(svg().path(CHECK_ICON).size_4().text_color(rgb(0x1e1e1e)))
             } else {
                 d.border_1().border_color(rgb(0x8a8a8a))
             }
@@ -762,12 +827,17 @@ impl Render for TodoApp {
 
             // Every row has a border so the cursor's outline doesn't shift layout.
             let border: Hsla = if cursor_task == Some(i) {
-                rgb(ACCENT).into()
+                // Muted behind the command input, so it doesn't compete with it.
+                if self.mode == Mode::Command {
+                    rgb(0x3a3a3a).into()
+                } else {
+                    rgb(ACCENT).into()
+                }
             } else {
                 transparent_black()
             };
 
-            let selected = self.mode == Mode::Visual && selection.contains(&position);
+            let selected = self.in_visual_selection() && selection.contains(&position);
             div()
                 // A Visual selection reads as one block: only its outer
                 // corners are rounded.
@@ -812,7 +882,11 @@ impl Render for TodoApp {
                 .border_1()
                 .border_color(border)
                 .when(selected, |d| {
-                    d.bg(rgba(ACCENT << 8 | 0x12)) // accent at 8% opacity
+                    if self.mode == Mode::Command {
+                        d.bg(rgba(0xffffff0d)) // white at 5% opacity
+                    } else {
+                        d.bg(rgba(ACCENT << 8 | 0x12)) // accent at 7% opacity
+                    }
                 })
                 .cursor_pointer()
                 .map(|d| {
@@ -849,6 +923,8 @@ impl Render for TodoApp {
                             this.unpin();
                             this.move_cursor_to_task(i);
                             this.enter_mode(Mode::Edit, window, cx);
+                            this.editor
+                                .update(cx, |editor, cx| editor.select_all_text(cx));
                         }
                         _ => {}
                     }
@@ -923,6 +999,7 @@ impl Render for TodoApp {
                 div()
                     .text_xl()
                     .font_weight(FontWeight::BOLD)
+                    .px_2()
                     .child(APP_TITLE),
             )
             .child(
@@ -930,7 +1007,6 @@ impl Render for TodoApp {
                     .flex()
                     .p_0p5()
                     .rounded_lg()
-                    .bg(rgb(0x1a1a1a))
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .children(Filter::ALL.map(|filter| {
@@ -963,15 +1039,31 @@ impl Render for TodoApp {
                     })),
             );
 
-        let empty_hint = if self.tasks.is_empty() {
-            "No tasks yet. Press o to add one."
-        } else {
-            match self.filter {
-                Filter::All => "",
-                Filter::InProgress => "Nothing in progress.",
-                Filter::Done => "Nothing done yet.",
-            }
-        };
+        let empty_hint = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            // The same box as a task row, so the ghost row that replaces it
+            // doesn't shift anything.
+            .px_2()
+            .py_1()
+            .border_1()
+            .border_color(transparent_black())
+            .text_color(rgb(0x7a7a7a))
+            .map(|d| {
+                if self.tasks.is_empty() {
+                    d.child("No tasks yet. Press")
+                        .child(key_hint("o"))
+                        .child("to add one.")
+                } else {
+                    d.child(match self.filter {
+                        Filter::All => "",
+                        Filter::InProgress => "Nothing in progress.",
+                        Filter::Done => "Nothing done yet.",
+                    })
+                }
+            });
 
         // Clicking outside the input focuses the app, which switches back to
         // Normal and hides it.
@@ -1008,13 +1100,16 @@ impl Render for TodoApp {
                 d
             })
             .px_2()
+            .h_6()
+            .flex()
+            .items_center()
+            .justify_center()
+            .pt(px(2.))
             .rounded_md()
             .bg(rgb(self.mode.color()))
             .text_color(rgb(self.mode.text_color()))
             .text_xs()
             .font_weight(FontWeight::BOLD)
-            // Invisible rather than removed, so the list doesn't resize.
-            .when(self.mode == Mode::Command, |d| d.invisible())
             .child(self.mode.label());
 
         div()
@@ -1053,7 +1148,7 @@ impl Render for TodoApp {
                     .overflow_y_scroll()
                     .children(rows)
                     .when(visible.is_empty() && self.mode != Mode::New, |d| {
-                        d.child(div().text_color(rgb(0x7a7a7a)).child(empty_hint))
+                        d.child(empty_hint)
                     }),
             )
             .child(mode_indicator)
@@ -1064,7 +1159,7 @@ impl Render for TodoApp {
 }
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    Application::new().with_assets(Assets).run(|cx: &mut App| {
         cx.text_system()
             .add_fonts(FONTS.into_iter().map(Cow::Borrowed).collect())
             .expect("bundled fonts should load");

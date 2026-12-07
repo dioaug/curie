@@ -396,6 +396,10 @@ impl TextInput {
         }
     }
 
+    pub fn select_all_text(&mut self, cx: &mut Context<Self>) {
+        self.select_range(0..self.content.len(), false, cx);
+    }
+
     pub fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.selected_range = offset..offset;
         self.selection_reversed = false;

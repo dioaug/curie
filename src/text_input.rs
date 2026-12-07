@@ -17,6 +17,7 @@ use unicode_segmentation::*;
 const CONTEXT: &str = "TextInput";
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const CURSOR_WIDTH: Pixels = px(2.);
+const CURSOR_HEIGHT_RATIO: f32 = 0.7;
 
 actions!(
     text_input,
@@ -730,10 +731,12 @@ impl Element for TextElement {
 
         let (selection, cursor) = if selected_range.is_empty() {
             let cursor_quad = cursor_visible.then(|| {
+                let height = bounds.size.height * CURSOR_HEIGHT_RATIO;
+                let top = bounds.top() + (bounds.size.height - height) / 2.;
                 fill(
                     Bounds::new(
-                        point(origin_x + line.x_for_index(cursor), bounds.top()),
-                        size(CURSOR_WIDTH, bounds.bottom() - bounds.top()),
+                        point(origin_x + line.x_for_index(cursor), top),
+                        size(CURSOR_WIDTH, height),
                     ),
                     rgb(crate::ACCENT),
                 )
@@ -847,7 +850,7 @@ impl Render for TextInput {
             .when(!self.plain, |d| {
                 d.px_3()
                     .py_2()
-                    .rounded_md()
+                    .rounded_lg()
                     .border_1()
                     .border_color(rgb(crate::ACCENT))
                     .bg(rgb(0x2a2a2a))

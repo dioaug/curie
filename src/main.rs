@@ -76,6 +76,33 @@ impl Mode {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    All,
+    InProgress,
+    Done,
+}
+
+impl Filter {
+    const ALL: [Filter; 3] = [Filter::All, Filter::InProgress, Filter::Done];
+
+    fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::InProgress => "In Progress",
+            Filter::Done => "Done",
+        }
+    }
+
+    fn matches(self, task: &Task) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::InProgress => !task.done,
+            Filter::Done => task.done,
+        }
+    }
+}
+
 struct Task {
     text: String,
     done: bool,
@@ -92,11 +119,16 @@ struct TodoApp {
     editor: Entity<TextInput>,
     tasks: Vec<Task>,
     mode: Mode,
-    /// The highlighted task in Normal/Visual mode, and the one being edited
-    /// in Edit mode.
+    filter: Filter,
+    /// `cursor`, `visual_anchor` and `new_task_index` are positions in the
+    /// filtered list (see `visible`), not indexes into `tasks`.
     cursor: usize,
     /// Where the Visual selection started; it spans from here to `cursor`.
     visual_anchor: usize,
+    /// Index into `tasks` of the task being edited. Kept apart from `cursor`
+    /// because toggling another task while editing can shift positions in a
+    /// filtered list.
+    editing: usize,
     list_scroll: ScrollHandle,
     /// Where the ghost row sits, and so where the next new task is inserted.
     new_task_index: usize,
@@ -105,6 +137,8 @@ struct TodoApp {
     /// before hover state is known, so only paint-time styles (like the
     /// background) react to it.
     hovered_delete: Option<usize>,
+    /// Same reason as `hovered_delete`.
+    hovered_filter: Option<Filter>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -123,7 +157,13 @@ impl TodoApp {
             cx.subscribe(&new_task_input, |this, input, Submit(text), cx| {
                 let text = text.trim();
                 if !text.is_empty() {
-                    let index = this.new_task_index.min(this.tasks.len());
+                    let visible = this.visible();
+                    let position = this.new_task_index.min(visible.len());
+                    // Before the task now at that position, or right after the
+                    // last visible one (ahead of any hidden tasks after it).
+                    let index = visible.get(position).copied().unwrap_or_else(|| {
+                        visible.last().map_or(this.tasks.len(), |&last| last + 1)
+                    });
                     this.tasks.insert(
                         index,
                         Task {
@@ -131,9 +171,9 @@ impl TodoApp {
                             done: false,
                         },
                     );
-                    this.cursor = index;
+                    this.cursor = position;
                     // The next one goes below this one, like Vim's o/O.
-                    this.new_task_index = index + 1;
+                    this.new_task_index = position + 1;
                     this.list_scroll.scroll_to_item(this.new_task_index);
                 }
                 input.update(cx, |input, cx| input.clear(cx));
@@ -178,11 +218,14 @@ impl TodoApp {
             editor,
             tasks: Vec::new(),
             mode: Mode::Normal,
+            filter: Filter::All,
             cursor: 0,
             visual_anchor: 0,
+            editing: 0,
             list_scroll: ScrollHandle::new(),
             new_task_index: 0,
             hovered_delete: None,
+            hovered_filter: None,
             _subscriptions,
         }
     }
@@ -194,10 +237,11 @@ impl TodoApp {
         }
         match mode {
             Mode::Edit => {
-                let Some(task) = self.tasks.get(self.cursor) else {
+                let Some(&index) = self.visible().get(self.cursor) else {
                     return;
                 };
-                let text = task.text.clone();
+                self.editing = index;
+                let text = self.tasks[index].text.clone();
                 self.editor
                     .update(cx, |editor, cx| editor.set_text(text, cx));
                 window.focus(&self.editor.focus_handle(cx));
@@ -214,21 +258,33 @@ impl TodoApp {
     }
 
     /// Emptying the text keeps the old text rather than deleting the task.
+    /// Also puts the cursor back on the edited task.
     fn save_edit(&mut self, cx: &App) {
         if self.mode != Mode::Edit {
             return;
         }
         let text = self.editor.read(cx).text().trim();
-        if let Some(task) = self.tasks.get_mut(self.cursor)
+        if let Some(task) = self.tasks.get_mut(self.editing)
             && !text.is_empty()
         {
             task.text = text.to_owned();
         }
+        match self.visible().iter().position(|&i| i == self.editing) {
+            Some(position) => self.cursor = position,
+            None => self.clamp_cursor(),
+        }
     }
 
-    /// The tasks that Normal/Visual commands act on.
+    /// Indexes into `tasks` of the tasks the current filter shows, in order.
+    fn visible(&self) -> Vec<usize> {
+        (0..self.tasks.len())
+            .filter(|&i| self.filter.matches(&self.tasks[i]))
+            .collect()
+    }
+
+    /// Positions in the filtered list that Normal/Visual commands act on.
     fn selection(&self) -> Range<usize> {
-        if self.tasks.is_empty() {
+        if self.visible().is_empty() {
             return 0..0;
         }
         match self.mode {
@@ -239,31 +295,57 @@ impl TodoApp {
         }
     }
 
-    fn move_cursor(&mut self, index: usize) {
-        self.cursor = index.min(self.tasks.len().saturating_sub(1));
+    /// Indexes into `tasks` of the selection.
+    fn selected_tasks(&self) -> Vec<usize> {
+        self.visible()[self.selection()].to_vec()
+    }
+
+    fn move_cursor(&mut self, position: usize) {
+        self.cursor = position.min(self.visible().len().saturating_sub(1));
         self.list_scroll.scroll_to_item(self.cursor);
     }
 
     fn clamp_cursor(&mut self) {
-        let last = self.tasks.len().saturating_sub(1);
+        let last = self.visible().len().saturating_sub(1);
         self.cursor = self.cursor.min(last);
         self.visual_anchor = self.visual_anchor.min(last);
     }
 
     /// Marks the selected tasks done, or undone if they all already are.
     fn toggle_selection(&mut self) {
-        let range = self.selection();
-        let all_done = self.tasks[range.clone()].iter().all(|t| t.done);
-        for task in &mut self.tasks[range] {
-            task.done = !all_done;
+        let selected = self.selected_tasks();
+        let all_done = selected.iter().all(|&i| self.tasks[i].done);
+        for i in selected {
+            self.tasks[i].done = !all_done;
         }
+        // Toggled tasks may have left the filtered list.
+        self.clamp_cursor();
     }
 
     fn delete_selection(&mut self) {
-        let range = self.selection();
-        self.cursor = range.start;
-        self.tasks.drain(range);
+        let selected = self.selected_tasks();
+        self.cursor = self.selection().start;
+        for i in selected.into_iter().rev() {
+            self.tasks.remove(i);
+        }
         self.clamp_cursor();
+    }
+
+    /// Keeps the cursor on the same task if the new filter shows it, otherwise
+    /// on the next one that it does show.
+    fn set_filter(&mut self, filter: Filter, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode != Mode::Normal {
+            self.enter_mode(Mode::Normal, window, cx);
+        }
+        let current = self.visible().get(self.cursor).copied();
+        self.filter = filter;
+        let visible = self.visible();
+        self.cursor = current
+            .and_then(|task| visible.iter().position(|&i| i >= task))
+            .unwrap_or(visible.len());
+        self.clamp_cursor();
+        self.list_scroll.scroll_to_item(self.cursor);
+        cx.notify();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -275,9 +357,10 @@ impl TodoApp {
             && !ks.modifiers.alt
             && !ks.modifiers.platform;
         if self.mode == Mode::New && only_ctrl && matches!(key, "j" | "k") {
-            let index = self.new_task_index.min(self.tasks.len());
+            let len = self.visible().len();
+            let index = self.new_task_index.min(len);
             self.new_task_index = if key == "j" {
-                (index + 1).min(self.tasks.len())
+                (index + 1).min(len)
             } else {
                 index.saturating_sub(1)
             };
@@ -300,7 +383,7 @@ impl TodoApp {
             return;
         }
 
-        let has_tasks = !self.tasks.is_empty();
+        let has_tasks = !self.visible().is_empty();
         match (key, ks.modifiers.shift) {
             ("j" | "down", false) => self.move_cursor(self.cursor + 1),
             ("k" | "up", false) => self.move_cursor(self.cursor.saturating_sub(1)),
@@ -309,7 +392,16 @@ impl TodoApp {
             ("i" | "a", false) if has_tasks && self.mode == Mode::Normal => {
                 self.enter_mode(Mode::Edit, window, cx)
             }
+            ("i", true) if has_tasks && self.mode == Mode::Normal => {
+                self.enter_mode(Mode::Edit, window, cx);
+                self.editor.update(cx, |editor, cx| editor.move_to(0, cx));
+            }
             ("o", shift) => {
+                // A new task isn't done, so it would vanish from this view.
+                if self.filter == Filter::Done {
+                    self.set_filter(Filter::All, window, cx);
+                }
+                let has_tasks = !self.visible().is_empty();
                 self.new_task_index = match (has_tasks, shift) {
                     (false, _) => 0,
                     (true, true) => self.cursor,
@@ -366,15 +458,21 @@ fn checkbox(done: bool, line_height: Pixels) -> impl IntoElement {
 impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let line_height = window.line_height();
-        let remaining = self.tasks.iter().filter(|t| !t.done).count();
-        let show_cursor = self.mode != Mode::New && !self.tasks.is_empty();
+        let visible = self.visible();
         let selection = self.selection();
+        let cursor_task = match self.mode {
+            Mode::Edit => Some(self.editing),
+            Mode::New => None,
+            _ => visible.get(self.cursor).copied(),
+        };
 
-        let items = self.tasks.iter().enumerate().map(|(i, task)| {
+        // `i` indexes `tasks`; `position` is the row's place in the list.
+        let items = visible.iter().enumerate().map(|(position, &i)| {
+            let task = &self.tasks[i];
             // Display only: clicks are handled by the whole row below.
             let checkbox = checkbox(task.done, line_height);
 
-            let editing = self.mode == Mode::Edit && i == self.cursor;
+            let editing = self.mode == Mode::Edit && i == self.editing;
             let label = div()
                 .flex_1()
                 // Let the label shrink below its text width, so long tasks wrap.
@@ -430,7 +528,7 @@ impl Render for TodoApp {
                 }));
 
             // Every row has a border so the cursor's outline doesn't shift layout.
-            let border: Hsla = if show_cursor && i == self.cursor {
+            let border: Hsla = if cursor_task == Some(i) {
                 rgb(ACCENT).into()
             } else {
                 transparent_black()
@@ -447,7 +545,7 @@ impl Render for TodoApp {
                 .rounded_lg()
                 .border_1()
                 .border_color(border)
-                .when(self.mode == Mode::Visual && selection.contains(&i), |d| {
+                .when(self.mode == Mode::Visual && selection.contains(&position), |d| {
                     d.bg(rgba(ACCENT << 8 | 0x26)) // accent at 15% opacity
                 })
                 .cursor_pointer()
@@ -464,13 +562,15 @@ impl Render for TodoApp {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.mode == Mode::Edit {
                         // Clicks inside the editor's row are for the editor.
-                        if i == this.cursor {
+                        if i == this.editing {
                             return;
                         }
                     } else {
-                        this.cursor = i;
+                        this.cursor = position;
                     }
                     this.tasks[i].done = !this.tasks[i].done;
+                    // It may have left the filtered list.
+                    this.clamp_cursor();
                     cx.notify();
                 }))
                 .child(checkbox)
@@ -537,14 +637,53 @@ impl Render for TodoApp {
                     .font_weight(FontWeight::BOLD)
                     .child(APP_TITLE),
             )
-            .when(!self.tasks.is_empty(), |d| {
-                d.child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(0x9a9a9a))
-                        .child(format!("{remaining} of {} remaining", self.tasks.len())),
-                )
-            });
+            .child(
+                div()
+                    .flex()
+                    .p_0p5()
+                    .rounded_lg()
+                    .bg(rgb(0x181818))
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .children(Filter::ALL.map(|filter| {
+                        let active = filter == self.filter;
+                        let hovered = self.hovered_filter == Some(filter);
+                        div()
+                            .id(filter.label())
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .when(active, |d| d.bg(rgb(HOVER_COLOR)))
+                            .text_color(if active || hovered {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(0x9a9a9a)
+                            })
+                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.hovered_filter = Some(filter);
+                                } else if this.hovered_filter == Some(filter) {
+                                    this.hovered_filter = None;
+                                }
+                                cx.notify();
+                            }))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_filter(filter, window, cx)
+                            }))
+                            .child(filter.label())
+                    })),
+            );
+
+        let empty_hint = if self.tasks.is_empty() {
+            "No tasks yet. Press o to add one."
+        } else {
+            match self.filter {
+                Filter::All => "",
+                Filter::InProgress => "Nothing in progress.",
+                Filter::Done => "Nothing done yet.",
+            }
+        };
 
         // Clicking outside the input focuses the app, which switches back to
         // Normal and hides it.
@@ -609,12 +748,8 @@ impl Render for TodoApp {
                     .flex_col()
                     .overflow_y_scroll()
                     .children(rows)
-                    .when(self.tasks.is_empty() && self.mode != Mode::New, |d| {
-                        d.child(
-                            div()
-                                .text_color(rgb(0x7a7a7a))
-                                .child("No tasks yet. Press o to add one."),
-                        )
+                    .when(visible.is_empty() && self.mode != Mode::New, |d| {
+                        d.child(div().text_color(rgb(0x7a7a7a)).child(empty_hint))
                     }),
             )
             .child(mode_indicator)

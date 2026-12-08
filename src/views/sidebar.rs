@@ -24,7 +24,7 @@ pub fn sidebar() -> Div {
                 .py_2()
                 .rounded_md()
                 .cursor_pointer()
-                .hover(|d| d.bg(rgb(surface::RAISED)))
+                .hover(|d| d.bg(rgb(surface::RAISED1)))
                 .child(label)
         }))
 }

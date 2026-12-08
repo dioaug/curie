@@ -1040,7 +1040,7 @@ impl Render for TextInput {
                     .rounded_lg()
                     .border_2()
                     .border_color(rgb(crate::colors::ACCENT))
-                    .bg(rgb(crate::colors::surface::RAISED))
+                    .bg(rgb(crate::colors::surface::RAISED1))
             })
             .overflow_hidden()
             .child(TextElement { input: cx.entity() })

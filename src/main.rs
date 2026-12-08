@@ -1016,7 +1016,7 @@ impl Render for TodoApp {
                     } else if selected {
                         d.hover(|style| style.bg(rgba(selection::HOVER)))
                     } else {
-                        d.hover(|style| style.bg(rgb(surface::RAISED)))
+                        d.hover(|style| style.bg(rgb(surface::RAISED1)))
                     }
                 })
                 // Stop the click from moving focus to the app, so clicking a
@@ -1106,7 +1106,7 @@ impl Render for TodoApp {
                             .py_0p5()
                             .rounded_md()
                             .cursor_pointer()
-                            .when(active, |d| d.bg(rgb(surface::RAISED)))
+                            .when(active, |d| d.bg(rgb(surface::RAISED1)))
                             .text_color(if active || hovered {
                                 rgb(0xffffff)
                             } else {

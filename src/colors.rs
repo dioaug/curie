@@ -3,18 +3,19 @@ pub const ACCENT: u32 = 0x90ff40;
 pub mod surface {
     pub const SUNKEN: u32 = 0x121212;
     pub const BASE: u32 = 0x1e1e1e;
-    pub const RAISED: u32 = 0x2c2c2c;
+    pub const RAISED1: u32 = 0x343434;
+    pub const RAISED2: u32 = 0x3e3e3e;
     pub const SIDEBAR: u32 = 0x1c1c1c;
     pub const BORDER_MUTED: u32 = 0x3a3a3a;
     pub const BORDER: u32 = 0x4a4a4a;
     pub const BORDER_STRONG: u32 = 0x8a8a8a;
 }
 
-pub const NORMAL_MODE: u32 = surface::RAISED;
+pub const NORMAL_MODE: u32 = surface::RAISED1;
 pub const EDIT_MODE: u32 = ACCENT;
 pub const VISUAL_MODE: u32 = 0xc678dd;
 pub const NEW_MODE: u32 = 0xe5c07b;
-pub const COMMAND_MODE: u32 = surface::RAISED;
+pub const COMMAND_MODE: u32 = surface::RAISED1;
 
 pub mod selection {
     use super::ACCENT;

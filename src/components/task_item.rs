@@ -55,6 +55,6 @@ pub fn drag_preview(task: &Task, line_height: Pixels) -> Div {
         task_text(task.text.clone(), task.done),
     )
     .border_color(rgb(ACCENT))
-    .bg(rgb(surface::RAISED))
+    .bg(rgb(surface::RAISED1))
     .shadow_lg()
 }

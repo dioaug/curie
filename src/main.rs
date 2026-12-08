@@ -1,4 +1,5 @@
 mod colors;
+mod components;
 mod text_input;
 mod views;
 
@@ -7,12 +8,15 @@ use std::ops::Range;
 use std::time::Duration;
 
 use colors::{ACCENT, selection, surface};
+use components::checkbox::checkbox;
+use components::drag_preview::drag_preview;
+use components::key_hint::key_hint;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Application, AssetSource, Bounds, ClickEvent,
-    Context, DispatchPhase, Div, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla,
+    Context, DispatchPhase, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     ScrollHandle, SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    canvas, div, prelude::*, pulsating_between, px, rgb, rgba, size, svg, transparent_black,
+    canvas, div, prelude::*, pulsating_between, px, rgb, rgba, size, transparent_black,
 };
 use text_input::{Submit, TextInput};
 use views::app_wrapper::app_wrapper;
@@ -200,29 +204,6 @@ struct Drag {
     pointer: Point<Pixels>,
     /// The row's height, for keeping its copy above the list's bottom.
     height: Pixels,
-}
-
-/// The copy of a dragged task's row that follows the pointer.
-fn drag_preview(task: &Task, line_height: Pixels) -> Div {
-    div()
-        .flex()
-        .items_start()
-        .gap_3()
-        .px_2()
-        .py_1()
-        .border_2()
-        .border_color(rgb(ACCENT))
-        .rounded_lg()
-        .bg(rgb(surface::RAISED))
-        .shadow_lg()
-        .child(checkbox(task.done, line_height))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .when(task.done, |d| d.line_through().text_color(rgb(0x7a7a7a)))
-                .child(task.text.clone()),
-        )
 }
 
 struct TodoApp {
@@ -824,53 +805,6 @@ impl TodoApp {
     }
 }
 
-fn key_hint(key: &'static str) -> impl IntoElement {
-    div()
-        .px_1p5()
-        .h_5()
-        .flex()
-        .items_center()
-        .justify_center()
-        .pt(px(1.))
-        .rounded_md()
-        .border_2()
-        .font_weight(FontWeight::BOLD)
-        .border_color(rgb(surface::BORDER))
-        .bg(rgb(surface::RAISED))
-        .text_color(rgb(0xe6e6e6))
-        .text_sm()
-        .child(key)
-}
-
-fn checkbox(done: bool, line_height: Pixels) -> impl IntoElement {
-    let checkbox = div()
-        .size_5()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_sm()
-        .map(|d| {
-            if done {
-                d.bg(rgb(ACCENT)).child(
-                    svg()
-                        .path(CHECK_ICON)
-                        .size_4()
-                        .text_color(rgb(surface::BASE)),
-                )
-            } else {
-                d.border_2().border_color(rgb(surface::BORDER_STRONG))
-            }
-        });
-    // One text line tall, so the checkbox lines up with the first line of a
-    // task that wraps.
-    div()
-        .flex_none()
-        .h(line_height)
-        .flex()
-        .items_center()
-        .child(checkbox)
-}
-
 impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A drag released outside the window never reaches `on_drop`.
@@ -1177,7 +1111,7 @@ impl Render for TodoApp {
                             div()
                                 .size_2p5()
                                 .rounded_xs()
-                                .bg(rgb(ACCENT))
+                                .bg(rgb(colors::NEW_MODE))
                                 .with_animation(
                                     "adding-todo-pulse",
                                     Animation::new(Duration::from_millis(1500))
@@ -1276,7 +1210,7 @@ impl Render for TodoApp {
             .map(|d| {
                 if self.tasks.is_empty() {
                     d.child("No tasks yet. Press")
-                        .child(key_hint("o"))
+                        .child(key_hint("O"))
                         .child("to add one.")
                 } else {
                     d.child(match self.filter {

@@ -1,0 +1,21 @@
+use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
+
+use crate::colors::surface;
+
+pub fn key_hint(key: &'static str) -> impl IntoElement {
+    div()
+        .px(px(5.))
+        .h(px(21.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .pt(px(2.))
+        .rounded_md()
+        .border_2()
+        .font_weight(FontWeight::BOLD)
+        .border_color(rgb(surface::BORDER))
+        .bg(rgb(surface::RAISED))
+        .text_color(rgb(0xe6e6e6))
+        .text_xs()
+        .child(key)
+}

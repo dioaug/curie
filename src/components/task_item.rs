@@ -1,0 +1,60 @@
+use gpui::{
+    Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, SharedString, Styled,
+    div, prelude::FluentBuilder, rgb, rgba, transparent_black,
+};
+
+use super::checkbox::{checkbox, pending_checkbox};
+use crate::Task;
+use crate::colors::{ACCENT, surface};
+
+/// The row every task is drawn with: a checkbox, then the body, which takes
+/// the rest of the width. Callers add ids, events, colors and any trailing
+/// children.
+pub fn task_item(checkbox: impl IntoElement, body: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap_3()
+        .px_2()
+        .py_1()
+        // Always there, so a colored border doesn't shift the layout.
+        .border_2()
+        .border_color(transparent_black())
+        .rounded_lg()
+        .child(checkbox)
+        .child(
+            div()
+                .flex_1()
+                // Let the body shrink below its text width, so long tasks wrap.
+                .min_w_0()
+                .child(body),
+        )
+}
+
+pub fn task_text(text: impl Into<SharedString>, done: bool) -> Div {
+    div()
+        .child(text.into())
+        .when(done, |d| d.line_through().text_color(rgb(0x7a7a7a)))
+}
+
+/// The row of the task being added, shown where it will be inserted.
+pub fn new_task_item(input: impl IntoElement, line_height: Pixels) -> Div {
+    task_item(
+        pending_checkbox(line_height),
+        // 55% opacity.
+        div().text_color(rgba(0xe6e6e68c)).child(input),
+    )
+    // Keep focus in the input when clicking elsewhere on the row.
+    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// The copy of a dragged task's row that follows the pointer.
+pub fn drag_preview(task: &Task, line_height: Pixels) -> Div {
+    task_item(
+        checkbox(task.done, line_height),
+        task_text(task.text.clone(), task.done),
+    )
+    .border_color(rgb(ACCENT))
+    .bg(rgb(surface::RAISED))
+    .shadow_lg()
+}

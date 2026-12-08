@@ -5,18 +5,17 @@ mod views;
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::time::Duration;
 
 use colors::{ACCENT, selection, surface};
 use components::checkbox::checkbox;
-use components::drag_preview::drag_preview;
 use components::key_hint::key_hint;
+use components::task_item::{drag_preview, new_task_item, task_item, task_text};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Application, AssetSource, Bounds, ClickEvent,
-    Context, DispatchPhase, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollHandle, SharedString, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    canvas, div, prelude::*, pulsating_between, px, rgb, rgba, size, transparent_black,
+    AnyElement, App, Application, AssetSource, Bounds, ClickEvent, Context, DispatchPhase,
+    DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, prelude::*,
+    px, rgb, rgba, size, transparent_black,
 };
 use text_input::{Submit, TextInput};
 use views::app_wrapper::app_wrapper;
@@ -905,18 +904,11 @@ impl Render for TodoApp {
                         cx.notify();
                     }))
                 });
-            let label = div()
-                .flex_1()
-                // Let the label shrink below its text width, so long tasks wrap.
-                .min_w_0()
-                .map(|d| {
-                    if editing {
-                        d.child(self.editor.clone())
-                    } else {
-                        d.child(task.text.clone())
-                            .when(task.done, |d| d.line_through().text_color(rgb(0x7a7a7a)))
-                    }
-                });
+            let label = if editing {
+                self.editor.clone().into_any_element()
+            } else {
+                task_text(task.text.clone(), task.done).into_any_element()
+            };
 
             let delete = div()
                 .id(("delete", i))
@@ -978,16 +970,12 @@ impl Render for TodoApp {
             let selected = self.in_visual_selection() && selection.contains(&position);
             let cursor_bar =
                 !self.show_cursor && self.mode == Mode::Normal && position == self.cursor;
-            div()
+            task_item(checkbox, label)
                 // A Visual selection reads as one block: only its outer
                 // corners are rounded.
-                .map(|d| {
-                    if selected {
-                        d.when(position == selection.start, |d| d.rounded_t_lg())
-                            .when(position + 1 == selection.end, |d| d.rounded_b_lg())
-                    } else {
-                        d.rounded_lg()
-                    }
+                .when(selected, |d| {
+                    d.when(position != selection.start, |d| d.rounded_t_none())
+                        .when(position + 1 != selection.end, |d| d.rounded_b_none())
                 })
                 .id(("task", i))
                 .group(TASK_ROW)
@@ -1014,12 +1002,6 @@ impl Render for TodoApp {
                 .when(self.drag.as_ref().is_some_and(|drag| drag.task == i), |d| {
                     d.opacity(0.4)
                 })
-                .flex()
-                .items_start()
-                .gap_3()
-                .px_2()
-                .py_1()
-                .border_2()
                 .border_color(border)
                 .when(selected, |d| {
                     if self.mode == Mode::Command {
@@ -1086,61 +1068,12 @@ impl Render for TodoApp {
                             .bg(rgba(surface::BORDER_STRONG << 8 | 0x40)), // 25% opacity
                     )
                 })
-                .child(checkbox)
-                .child(label)
                 .child(delete)
         });
 
         let mut rows: Vec<AnyElement> = items.map(IntoElement::into_any_element).collect();
         if self.mode == Mode::New {
-            let ghost_checkbox = div()
-                .flex_none()
-                .h(line_height)
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .size_5()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_sm()
-                        .border_2()
-                        .border_color(rgba(surface::BORDER_STRONG << 8 | 0x66))
-                        .child(
-                            div()
-                                .size_2p5()
-                                .rounded_xs()
-                                .bg(rgb(colors::NEW_MODE))
-                                .with_animation(
-                                    "adding-todo-pulse",
-                                    Animation::new(Duration::from_millis(1500))
-                                        .repeat()
-                                        .with_easing(pulsating_between(0.2, 1.0)),
-                                    |square, alpha| square.opacity(alpha),
-                                ),
-                        ),
-                );
-            let ghost = div()
-                .rounded_lg()
-                .flex()
-                .items_start()
-                .gap_3()
-                .px_2()
-                .py_1()
-                .border_2()
-                .border_color(transparent_black())
-                // Keep focus in the input when clicking elsewhere on the row.
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .child(ghost_checkbox)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        // 55% opacity.
-                        .text_color(rgba(0xe6e6e68c))
-                        .child(self.new_task_input.clone()),
-                );
+            let ghost = new_task_item(self.new_task_input.clone(), line_height);
             rows.insert(
                 self.new_task_index.min(rows.len()),
                 ghost.into_any_element(),

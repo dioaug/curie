@@ -18,6 +18,8 @@ use text_input::{Submit, TextInput};
 const APP_TITLE: &str = "Curie";
 
 const CONTENT_MAX_WIDTH: Pixels = px(720.);
+const SIDEBAR_WIDTH: Pixels = px(280.);
+const HEADER_HEIGHT: Pixels = px(48.);
 
 const FONT_FAMILY: &str = "Roboto";
 const FONTS: [&[u8]; 2] = [
@@ -531,7 +533,7 @@ impl TodoApp {
     /// around the list. The list fills the band's height.
     fn box_select_bounds(&self, select: &BoxSelect, window: &Window) -> Bounds<Pixels> {
         let list = self.list_scroll.bounds();
-        let (left, right) = (px(0.), window.viewport_size().width);
+        let (left, right) = (SIDEBAR_WIDTH, window.viewport_size().width);
         let (top, bottom) = (list.top(), list.bottom());
         let clamp = |point: Point<Pixels>| {
             Point::new(
@@ -556,7 +558,8 @@ impl TodoApp {
         // Only from empty space next to or below the tasks: pressing on a
         // task toggles or drags it.
         let list = self.list_scroll.bounds();
-        let in_list_band = position.y >= list.top() && position.y <= list.bottom();
+        let in_list_band =
+            position.x >= SIDEBAR_WIDTH && position.y >= list.top() && position.y <= list.bottom();
         let on_row = self.row_bounds().iter().any(|row| row.contains(&position));
         if self.mode == Mode::Normal && self.drag.is_none() && in_list_band && !on_row {
             self.box_select = Some(BoxSelect {
@@ -1210,6 +1213,8 @@ impl Render for TodoApp {
         }
 
         let header = div()
+            .h(HEADER_HEIGHT)
+            .flex_none()
             .flex()
             .items_center()
             .justify_between()
@@ -1326,6 +1331,28 @@ impl Render for TodoApp {
             .child(self.mode.label());
         let footer = div().flex().child(mode_indicator);
 
+        let sidebar = div()
+            .flex_none()
+            .w(SIDEBAR_WIDTH)
+            .h_full()
+            .p(ROOT_PADDING)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .bg(rgb(surface::SIDEBAR))
+            .text_sm()
+            .text_color(rgb(0x9a9a9a))
+            .children(["Item1", "Item2", "Item3", "Item4"].map(|label| {
+                div()
+                    .id(label)
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(surface::RAISED)))
+                    .child(label)
+            }));
+
         div()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -1350,50 +1377,58 @@ impl Render for TodoApp {
             .relative()
             .size_full()
             .flex()
-            .flex_col()
-            .gap_3()
             .bg(rgb(surface::BASE))
             .font_family(FONT_FAMILY)
             .text_color(rgb(0xe6e6e6))
+            .child(sidebar)
             // Three full-width bands, each centring its content at up to
             // CONTENT_MAX_WIDTH.
             .child(
                 div()
-                    .w_full()
-                    .px(ROOT_PADDING)
-                    .pt(ROOT_PADDING)
-                    .child(header.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
-            )
-            .child(
-                div()
-                    .w_full()
                     .flex_1()
-                    // Lets the list shrink and scroll instead of growing this.
-                    .min_h(px(0.))
-                    .px(ROOT_PADDING)
+                    .min_w(px(0.))
+                    .h_full()
                     .flex()
+                    .flex_col()
+                    .gap_3()
                     .child(
                         div()
-                            .id("tasks")
-                            .track_scroll(&self.list_scroll)
                             .w_full()
-                            .max_w(CONTENT_MAX_WIDTH)
-                            .mx_auto()
+                            .px(ROOT_PADDING)
+                            .pt(ROOT_PADDING)
+                            .child(header.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex_1()
+                            // Lets the list shrink and scroll instead of growing this.
+                            .min_h(px(0.))
+                            .px(ROOT_PADDING)
                             .flex()
-                            .flex_col()
-                            .overflow_y_scroll()
-                            .children(rows)
-                            .when(visible.is_empty() && self.mode != Mode::New, |d| {
-                                d.child(empty_hint)
-                            }),
+                            .child(
+                                div()
+                                    .id("tasks")
+                                    .track_scroll(&self.list_scroll)
+                                    .w_full()
+                                    .max_w(CONTENT_MAX_WIDTH)
+                                    .mx_auto()
+                                    .flex()
+                                    .flex_col()
+                                    .overflow_y_scroll()
+                                    .children(rows)
+                                    .when(visible.is_empty() && self.mode != Mode::New, |d| {
+                                        d.child(empty_hint)
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .px(ROOT_PADDING)
+                            .pb(ROOT_PADDING)
+                            .child(footer.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
                     ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .px(ROOT_PADDING)
-                    .pb(ROOT_PADDING)
-                    .child(footer.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
             )
             .children(drag_preview)
             .children(selection_box)

@@ -4,6 +4,7 @@ pub mod surface {
     pub const SUNKEN: u32 = 0x121212;
     pub const BASE: u32 = 0x1e1e1e;
     pub const RAISED: u32 = 0x2c2c2c;
+    pub const SIDEBAR: u32 = 0x1c1c1c;
     pub const BORDER_MUTED: u32 = 0x3a3a3a;
     pub const BORDER: u32 = 0x4a4a4a;
     pub const BORDER_STRONG: u32 = 0x8a8a8a;

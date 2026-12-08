@@ -1515,9 +1515,10 @@ impl Render for TodoApp {
                             .flex_1()
                             .px(ROOT_PADDING)
                             .py_3()
-                            .flex()
-                            .flex_col()
-                            .items_center()
+                            // Not a flex column: there, a row's height is
+                            // measured at the width it has before `in_column`
+                            // limits it, so wrapping text gets too few lines.
+                            .block()
                             .children(rows)
                             .when(visible.is_empty() && self.mode != Mode::New, |d| {
                                 d.child(in_column(empty_hint))
@@ -1569,7 +1570,7 @@ fn main() {
 /// A row of the task list: the list spans the band, its rows the column the
 /// header and footer use.
 fn in_column<E: Styled>(row: E) -> E {
-    row.w_full().max_w(CONTENT_MAX_WIDTH)
+    row.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()
 }
 
 fn sample_tasks() -> Vec<Task> {

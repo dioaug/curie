@@ -409,7 +409,7 @@ impl RenderOnce for ScrollArea {
 /// Splits the caller's style: what places the area in its parent goes on the
 /// outer box, the rest on the scrolling box.
 fn split_style(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement) {
-    let outer = StyleRefinement {
+    let mut outer = StyleRefinement {
         position: style.position.take(),
         inset: mem::take(&mut style.inset),
         size: mem::take(&mut style.size),
@@ -423,5 +423,10 @@ fn split_style(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement)
         flex_shrink: style.flex_shrink.take(),
         ..Default::default()
     };
+    // As a scroll container's are: otherwise, as a flex item, the outer box
+    // would be at least as big as its content, so the content would never
+    // scroll or wrap.
+    outer.min_size.width.get_or_insert(px(0.).into());
+    outer.min_size.height.get_or_insert(px(0.).into());
     (outer, style)
 }

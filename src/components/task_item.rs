@@ -27,6 +27,11 @@ pub fn task_item(checkbox: impl IntoElement, body: impl IntoElement) -> Div {
                 .flex_1()
                 // Let the body shrink below its text width, so long tasks wrap.
                 .min_w_0()
+                // Stretches the body to this width. In a block, the editor
+                // (which takes 100%) got its unwrapped text's width instead,
+                // so it drew one line and overflowed.
+                .flex()
+                .flex_col()
                 .child(body),
         )
 }

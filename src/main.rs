@@ -12,6 +12,7 @@ use components::checkbox::{CHECK_DURATION, checkbox};
 use components::dropdown_menu::DropdownMenu;
 use components::icon_button::IconButton;
 use components::key_hint::key_hint;
+use components::scroll_area::{ScrollArea, ScrollbarVisibility};
 use components::task_item::{drag_preview, new_task_item, task_item, task_text};
 use components::text_input::{self, Submit, TextInput};
 use gpui::{
@@ -23,7 +24,7 @@ use gpui::{
 };
 use views::app_wrapper::app_wrapper;
 use views::main_content::{
-    main_content, main_content_footer, main_content_header, main_content_wrapper,
+    ROOT_PADDING, main_content, main_content_footer, main_content_header, main_content_wrapper,
 };
 use views::sidebar::{SIDEBAR_WIDTH, sidebar};
 
@@ -281,6 +282,8 @@ struct TodoApp {
     /// filtered list.
     editing: usize,
     list_scroll: ScrollHandle,
+    /// When j or k last moved through the list, to show its scrollbar.
+    moved_at: Option<Instant>,
     /// Where the ghost row sits, and so where the next new task is inserted.
     new_task_index: usize,
     /// Index into `tasks` of the task whose menu is open.
@@ -373,6 +376,7 @@ impl TodoApp {
             unpin_timer: None,
             editing: 0,
             list_scroll: ScrollHandle::new(),
+            moved_at: None,
             new_task_index: 0,
             task_menu: None,
             hovered_filter: None,
@@ -759,6 +763,7 @@ impl TodoApp {
                 index.saturating_sub(1)
             };
             self.list_scroll.scroll_to_item(self.new_task_index);
+            self.moved_at = Some(Instant::now());
             cx.stop_propagation();
             cx.notify();
             return;
@@ -781,6 +786,7 @@ impl TodoApp {
                 self.cursor = target;
                 self.list_scroll.scroll_to_item(self.cursor);
             }
+            self.moved_at = Some(Instant::now());
             self.show_cursor = true;
             cx.stop_propagation();
             cx.notify();
@@ -802,8 +808,14 @@ impl TodoApp {
 
         let has_tasks = !self.visible().is_empty();
         match (key, ks.modifiers.shift) {
-            ("j" | "down", false) => self.move_cursor(self.cursor + 1),
-            ("k" | "up", false) => self.move_cursor(self.cursor.saturating_sub(1)),
+            ("j" | "down", false) => {
+                self.move_cursor(self.cursor + 1);
+                self.moved_at = Some(Instant::now());
+            }
+            ("k" | "up", false) => {
+                self.move_cursor(self.cursor.saturating_sub(1));
+                self.moved_at = Some(Instant::now());
+            }
             ("g", false) => self.move_cursor(0),
             ("g", true) => self.move_cursor(usize::MAX),
             ("i" | "a", false) if has_tasks && self.mode == Mode::Normal => {
@@ -967,12 +979,14 @@ impl Render for TodoApp {
             if top < rows_top {
                 top = rows_top;
             }
+            // In the rows' column, which is narrower than the list.
+            let column = self.list_scroll.bounds_for_item(0).unwrap_or(list_bounds);
             // The root sits at the window's origin, so window coordinates work.
             drag_preview(&self.tasks[drag.task], line_height)
                 .absolute()
-                .left(list_bounds.left())
+                .left(column.left())
                 .top(top)
-                .w(list_bounds.size.width)
+                .w(column.size.width)
         });
 
         // `i` indexes `tasks`; `position` is the row's place in the list.
@@ -1189,12 +1203,13 @@ impl Render for TodoApp {
                 .child(menu_trigger)
         });
 
-        let mut rows: Vec<AnyElement> = items.map(IntoElement::into_any_element).collect();
+        let mut rows: Vec<AnyElement> =
+            items.map(|row| in_column(row).into_any_element()).collect();
         if self.mode == Mode::New {
             let ghost = new_task_item(self.new_task_input.clone(), line_height);
             rows.insert(
                 self.new_task_index.min(rows.len()),
-                ghost.into_any_element(),
+                in_column(ghost).into_any_element(),
             );
         }
 
@@ -1342,18 +1357,22 @@ impl Render for TodoApp {
                 main_content_wrapper()
                     .child(main_content_header(header, CONTENT_MAX_WIDTH))
                     .child(main_content(
-                        div()
-                            .id("tasks")
+                        // Spans the band, so the scrollbar is at the window's
+                        // edge and the margins scroll the list too.
+                        ScrollArea::new("tasks")
                             .track_scroll(&self.list_scroll)
+                            .scrollbar_visibility(ScrollbarVisibility::Scrolling)
+                            .reveal_scrollbar(self.moved_at)
+                            .flex_1()
+                            .px(ROOT_PADDING)
                             .py_3()
                             .flex()
                             .flex_col()
-                            .overflow_y_scroll()
+                            .items_center()
                             .children(rows)
                             .when(visible.is_empty() && self.mode != Mode::New, |d| {
-                                d.child(empty_hint)
+                                d.child(in_column(empty_hint))
                             }),
-                        CONTENT_MAX_WIDTH,
                     ))
                     .child(main_content_footer(footer, None)),
             )
@@ -1396,4 +1415,10 @@ fn main() {
         .unwrap();
         cx.activate(true);
     });
+}
+
+/// A row of the task list: the list spans the band, its rows the column the
+/// header and footer use.
+fn in_column<E: Styled>(row: E) -> E {
+    row.w_full().max_w(CONTENT_MAX_WIDTH)
 }

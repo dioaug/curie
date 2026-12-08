@@ -1,0 +1,427 @@
+//! A box that scrolls vertically, with a thin scrollbar over its right edge.
+//! When the scrollbar shows is set by `ScrollbarVisibility`; it fades out.
+//!
+//! Style it like the scrolling div it replaces. What places it in its parent
+//! (size, margins, flex item, position) applies to an outer box that also
+//! holds the scrollbar; the rest (padding, layout of the children, colors)
+//! applies to the scrolling box, whose children are the scroll handle's items.
+
+#![allow(dead_code, reason = "reusable component")]
+
+use std::cell::Cell;
+use std::mem;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, AppContext, DragMoveEvent, ElementId, EmptyView,
+    EntityId, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
+    RenderOnce, ScrollHandle, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
+    div, point, prelude::FluentBuilder, px, rgba,
+};
+
+/// Fully shown, after scrolling, before it starts to fade.
+const SHOW_DURATION: Duration = Duration::from_millis(500);
+const FADE_DURATION: Duration = Duration::from_millis(300);
+
+/// The strip along the right edge that takes presses and drags.
+const TRACK_WIDTH: Pixels = px(12.);
+const THUMB_WIDTH: Pixels = px(6.);
+/// The thumb's gap from the box's edges.
+const INSET: Pixels = px(3.);
+const MIN_THUMB_HEIGHT: Pixels = px(24.);
+
+// Translucent white, so the thumb shows the same over any background.
+const THUMB: u32 = 0xffffff40;
+const THUMB_ACTIVE: u32 = 0xffffff73;
+
+/// The scrollbar shows while the pointer is anywhere over this group.
+const GROUP: &str = "scroll-area";
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScrollbarVisibility {
+    /// While the pointer is over the area, and for a moment after it scrolls
+    /// or the mouse wheel is used.
+    #[default]
+    Hover,
+    /// Only for a moment after the mouse wheel is used, even if the area is
+    /// already at its end. The pointer over the area doesn't show it, but over
+    /// the shown scrollbar keeps it shown.
+    Scrolling,
+}
+
+#[derive(IntoElement)]
+pub struct ScrollArea {
+    id: ElementId,
+    handle: Option<ScrollHandle>,
+    visibility: ScrollbarVisibility,
+    revealed_at: Option<Instant>,
+    style: StyleRefinement,
+    children: Vec<AnyElement>,
+}
+
+impl ScrollArea {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            handle: None,
+            visibility: ScrollbarVisibility::default(),
+            revealed_at: None,
+            style: StyleRefinement::default(),
+            children: Vec::new(),
+        }
+    }
+
+    /// To read or set the scroll position, or scroll to a child, from
+    /// outside. Without one, the area keeps its own.
+    pub fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
+        self.handle = Some(handle.clone());
+        self
+    }
+
+    pub fn scrollbar_visibility(mut self, visibility: ScrollbarVisibility) -> Self {
+        self.visibility = visibility;
+        self
+    }
+
+    /// Shows the scrollbar for a moment from `at`, e.g. the last time the
+    /// keyboard moved through the list. Pass the same time on every render:
+    /// only a new one shows it again.
+    pub fn reveal_scrollbar(mut self, at: Option<Instant>) -> Self {
+        self.revealed_at = at;
+        self
+    }
+}
+
+impl Styled for ScrollArea {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl ParentElement for ScrollArea {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+/// What the area remembers between frames.
+struct State {
+    /// Used when the caller doesn't pass a handle.
+    handle: ScrollHandle,
+    /// The scroll offset last rendered, to notice scrolling.
+    offset: Point<Pixels>,
+    /// Counts the times the scrollbar was shown; a new count restarts its
+    /// show-then-fade animation.
+    shows: usize,
+    shown_at: Option<Instant>,
+    /// The caller's last `reveal_scrollbar` time.
+    revealed_at: Option<Instant>,
+    dragging: bool,
+    /// The pointer is over the scrollbar's track.
+    track_hovered: bool,
+}
+
+impl State {
+    fn show(&mut self) {
+        self.shows += 1;
+        self.shown_at = Some(Instant::now());
+    }
+
+    /// Still showing, or fading, since it was last shown.
+    fn showing(&self) -> bool {
+        self.shown_at
+            .is_some_and(|at| at.elapsed() < SHOW_DURATION + FADE_DURATION)
+    }
+}
+
+/// The value gpui carries while the thumb is dragged.
+struct ThumbDrag {
+    /// The `State` entity of the area being scrolled: every area's track hears
+    /// every thumb drag.
+    area: EntityId,
+    /// How far below the thumb's top it was grabbed.
+    grab: Cell<Pixels>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Thumb {
+    /// From the top of the box.
+    top: Pixels,
+    height: Pixels,
+}
+
+impl Thumb {
+    /// Where the thumb sits for the handle's last layout, or None if nothing
+    /// overflows.
+    fn new(handle: &ScrollHandle) -> Option<Self> {
+        let (track, height, travel) = Self::lengths(handle)?;
+        let max = handle.max_offset().height;
+        let scrolled = (-handle.offset().y / max).clamp(0., 1.);
+        debug_assert!(height <= track);
+        Some(Self {
+            top: INSET + travel * scrolled,
+            height,
+        })
+    }
+
+    /// The track's length, the thumb's height, and how far the thumb moves.
+    fn lengths(handle: &ScrollHandle) -> Option<(Pixels, Pixels, Pixels)> {
+        let viewport = handle.bounds().size.height;
+        let max = handle.max_offset().height;
+        if max <= px(0.) || viewport <= px(0.) {
+            return None;
+        }
+        let track = viewport - INSET * 2.;
+        let height = (track * (viewport / (viewport + max)))
+            .max(MIN_THUMB_HEIGHT)
+            .min(track);
+        Some((track, height, track - height))
+    }
+
+    /// Scrolls so the thumb's top is at `top`, from the top of the box.
+    fn scroll_to(handle: &ScrollHandle, top: Pixels) {
+        let Some((_, _, travel)) = Self::lengths(handle) else {
+            return;
+        };
+        let fraction = if travel > px(0.) {
+            ((top - INSET) / travel).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let y = handle.max_offset().height * -fraction;
+        handle.set_offset(point(handle.offset().x, y));
+    }
+
+    fn contains(&self, y: Pixels) -> bool {
+        y >= self.top && y < self.top + self.height
+    }
+}
+
+impl RenderOnce for ScrollArea {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| {
+            let handle = ScrollHandle::new();
+            State {
+                offset: handle.offset(),
+                handle,
+                shows: 0,
+                shown_at: None,
+                revealed_at: None,
+                dragging: false,
+                track_hovered: false,
+            }
+        });
+        let handle = self.handle.unwrap_or_else(|| state.read(cx).handle.clone());
+
+        let visibility = self.visibility;
+        let hover = visibility == ScrollbarVisibility::Hover;
+        let drag_active = cx.has_active_drag();
+        state.update(cx, |state, _| {
+            // The drag has ended, wherever it was released.
+            if state.dragging && !drag_active {
+                state.dragging = false;
+                // Fade out from here rather than vanish.
+                state.show();
+            }
+            if handle.offset() != state.offset {
+                state.offset = handle.offset();
+                if hover {
+                    state.show();
+                }
+            }
+            // Without overflow there's no track to hear the pointer leave.
+            if Thumb::new(&handle).is_none() {
+                state.track_hovered = false;
+            }
+            if self.revealed_at != state.revealed_at {
+                state.revealed_at = self.revealed_at;
+                // Not a time from before the area was last rendered.
+                if self
+                    .revealed_at
+                    .is_some_and(|at| at.elapsed() < SHOW_DURATION)
+                {
+                    state.show();
+                }
+            }
+        });
+        let state_now = state.read(cx);
+        let (shows, dragging) = (state_now.shows, state_now.dragging);
+        let held = dragging || state_now.track_hovered;
+        // Hidden, it takes no presses either; the pointer over the area
+        // shows it in Hover mode, so there it's always there.
+        let shown = hover || held || state_now.showing();
+        // While it's fading, keep rendering, so it's gone (and takes no
+        // presses) once it has faded.
+        let fading = !hover && !held && state_now.showing();
+        let area = state.entity_id();
+        let thumb = Thumb::new(&handle).filter(|_| shown);
+
+        let (outer, inner) = split_style(self.style);
+        let mut viewport = div();
+        *viewport.style() = inner;
+        let viewport = viewport
+            .id("viewport")
+            .track_scroll(&handle)
+            .overflow_y_scroll()
+            // Fills the outer box, which has the caller's size.
+            .flex_1()
+            .min_h(px(0.))
+            // Before gpui's own scrolling, so it hears attempts past either end.
+            .on_scroll_wheel({
+                let state = state.clone();
+                move |_, _, cx| {
+                    state.update(cx, |state, cx| {
+                        state.show();
+                        cx.notify();
+                    })
+                }
+            })
+            .children(self.children);
+
+        let scrollbar = thumb.map(|thumb| {
+            let thumb_element = div()
+                .absolute()
+                .top(thumb.top)
+                .right(INSET)
+                .w(THUMB_WIDTH)
+                .h(thumb.height)
+                .rounded_full()
+                .bg(rgba(if dragging { THUMB_ACTIVE } else { THUMB }))
+                .hover(|style| style.bg(rgba(THUMB_ACTIVE)))
+                .when(hover, |d| d.group_hover(GROUP, |style| style.opacity(1.)));
+            let thumb_element = if held {
+                thumb_element.into_any_element()
+            } else if shows == 0 {
+                thumb_element.opacity(0.).into_any_element()
+            } else {
+                let total = SHOW_DURATION + FADE_DURATION;
+                let shown = SHOW_DURATION.as_secs_f32() / total.as_secs_f32();
+                thumb_element
+                    .with_animation(
+                        ("scrollbar-fade", shows),
+                        Animation::new(total),
+                        move |thumb, t| {
+                            thumb.opacity(if t < shown {
+                                1.
+                            } else {
+                                1. - (t - shown) / (1. - shown)
+                            })
+                        },
+                    )
+                    .into_any_element()
+            };
+
+            let hover_state = state.clone();
+            let press_handle = handle.clone();
+            let drag_handle = handle.clone();
+            let move_handle = handle.clone();
+            div()
+                .id("scrollbar")
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .w(TRACK_WIDTH)
+                .on_hover(move |hovered, _, cx| {
+                    hover_state.update(cx, |state, cx| {
+                        state.track_hovered = *hovered;
+                        if !hovered {
+                            // Fade out from here rather than vanish.
+                            state.show();
+                        }
+                        cx.notify();
+                    })
+                })
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    // Not a press on whatever is under the track, and it
+                    // doesn't move focus.
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    // Pressing the track off the thumb centers the thumb there.
+                    let Some(thumb) = Thumb::new(&press_handle) else {
+                        return;
+                    };
+                    let y = event.position.y - press_handle.bounds().top();
+                    if !thumb.contains(y) {
+                        Thumb::scroll_to(&press_handle, y - thumb.height / 2.);
+                        window.refresh();
+                    }
+                })
+                .on_drag(
+                    ThumbDrag {
+                        area,
+                        grab: Cell::new(px(0.)),
+                    },
+                    move |drag, press, _, cx| {
+                        if let Some(thumb) = Thumb::new(&drag_handle) {
+                            drag.grab.set(press.y - thumb.top);
+                        }
+                        state.update(cx, |state, cx| {
+                            state.dragging = true;
+                            cx.notify();
+                        });
+                        cx.new(|_| EmptyView)
+                    },
+                )
+                .on_drag_move(move |event: &DragMoveEvent<ThumbDrag>, window, cx| {
+                    let drag = event.drag(cx);
+                    if drag.area != area {
+                        return;
+                    }
+                    let y = event.event.position.y - event.bounds.top();
+                    Thumb::scroll_to(&move_handle, y - drag.grab.get());
+                    window.refresh();
+                })
+                .child(thumb_element)
+        });
+
+        // Rendering uses the last frame's layout, so if this frame's differs
+        // (the content changed size, or the box scrolled to a child after
+        // rendering), render again.
+        let check_handle = handle.clone();
+        let check = canvas(
+            move |_, window, _| {
+                let layout_changed = Thumb::new(&check_handle).filter(|_| shown) != thumb
+                    || check_handle.offset() != handle.offset();
+                if layout_changed || fading {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute();
+
+        let mut area_element = div();
+        *area_element.style() = outer;
+        let positioned = area_element.style().position.is_some();
+        area_element
+            .id(self.id)
+            .group(GROUP)
+            .when(!positioned, |d| d.relative())
+            .flex()
+            .flex_col()
+            .child(viewport)
+            .children(scrollbar)
+            .child(check)
+    }
+}
+
+/// Splits the caller's style: what places the area in its parent goes on the
+/// outer box, the rest on the scrolling box.
+fn split_style(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement) {
+    let outer = StyleRefinement {
+        position: style.position.take(),
+        inset: mem::take(&mut style.inset),
+        size: mem::take(&mut style.size),
+        min_size: mem::take(&mut style.min_size),
+        max_size: mem::take(&mut style.max_size),
+        aspect_ratio: style.aspect_ratio.take(),
+        margin: mem::take(&mut style.margin),
+        align_self: style.align_self.take(),
+        flex_basis: style.flex_basis.take(),
+        flex_grow: style.flex_grow.take(),
+        flex_shrink: style.flex_shrink.take(),
+        ..Default::default()
+    };
+    (outer, style)
+}

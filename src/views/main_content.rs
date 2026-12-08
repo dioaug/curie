@@ -17,20 +17,18 @@ pub fn main_content_header(
     fixed_band(HEADER_HEIGHT, content, max_width.into())
 }
 
-/// Takes the height the header and footer leave. The content is stretched to
-/// that height, so a scrolling list scrolls inside it.
-pub fn main_content(
-    content: impl Styled + IntoElement,
-    max_width: impl Into<Option<Pixels>>,
-) -> Div {
+/// Takes the height the header and footer leave, and the band's full width,
+/// edge to edge: the content sets its own padding (`ROOT_PADDING`, to line up
+/// with the header and footer) and width, e.g. so a scroll area's scrollbar
+/// sits at the window's edge. A scrolling list scrolls inside it.
+pub fn main_content(content: impl IntoElement) -> Div {
     div()
         .w_full()
         .flex_1()
         // Lets the content shrink and scroll instead of growing the band.
         .min_h(px(0.))
-        .px(ROOT_PADDING)
         .flex()
-        .child(constrain(content, max_width.into()))
+        .child(content)
 }
 
 pub fn main_content_footer(

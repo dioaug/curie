@@ -1,6 +1,5 @@
 mod colors;
 mod components;
-mod text_input;
 mod views;
 
 use std::borrow::Cow;
@@ -10,6 +9,7 @@ use colors::{ACCENT, selection, surface};
 use components::checkbox::checkbox;
 use components::key_hint::key_hint;
 use components::task_item::{drag_preview, new_task_item, task_item, task_text};
+use components::text_input::{self, Submit, TextInput};
 use gpui::{
     AnyElement, App, Application, AssetSource, Bounds, ClickEvent, Context, DispatchPhase,
     DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton,
@@ -17,7 +17,6 @@ use gpui::{
     Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, prelude::*,
     px, rgb, rgba, size, transparent_black,
 };
-use text_input::{Submit, TextInput};
 use views::app_wrapper::app_wrapper;
 use views::main_content::{
     main_content, main_content_footer, main_content_header, main_content_wrapper,

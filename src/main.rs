@@ -4,7 +4,7 @@ mod views;
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use colors::{ACCENT, selection, surface};
 use components::button::{Button, ButtonCommon, ButtonSize, ButtonVariant};
@@ -18,8 +18,8 @@ use gpui::{
     AnyElement, App, Application, AssetSource, Bounds, ClickEvent, Context, Corner, DispatchPhase,
     DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, anchored, canvas, deferred,
-    div, point, prelude::*, px, relative, rgb, rgba, size, transparent_black,
+    Subscription, Task as GpuiTask, TitlebarOptions, Window, WindowBounds, WindowOptions, anchored,
+    canvas, deferred, div, point, prelude::*, px, relative, rgb, rgba, size, transparent_black,
 };
 use views::app_wrapper::app_wrapper;
 use views::main_content::{
@@ -30,6 +30,10 @@ use views::sidebar::{SIDEBAR_WIDTH, sidebar};
 const APP_TITLE: &str = "Curie";
 
 const CONTENT_MAX_WIDTH: Pixels = px(720.);
+
+/// How long after a click a second one still makes a double-click; gpui's
+/// own constant on Linux, which it doesn't export.
+const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 
 const FONTS: [&[u8]; 2] = [
     include_bytes!("../assets/fonts/Roboto-Regular.ttf"),
@@ -266,9 +270,12 @@ struct TodoApp {
     /// task is being edited); a mouse click hides it until the next key press.
     show_cursor: bool,
     /// A task toggled by mouse stays listed even if the filter now hides it,
-    /// until the next key press or click elsewhere, so the second click of a
-    /// double-click lands on the same task.
+    /// until a double-click could no longer follow (or the next key press or
+    /// click elsewhere), so the second click lands on the same task.
     pinned: Option<usize>,
+    /// Unpins `pinned` once the double-click window has passed; replacing it
+    /// cancels the previous one.
+    unpin_timer: Option<GpuiTask<()>>,
     /// Index into `tasks` of the task being edited. Kept apart from `cursor`
     /// because toggling another task while editing can shift positions in a
     /// filtered list.
@@ -363,6 +370,7 @@ impl TodoApp {
             command_from_visual: false,
             show_cursor: true,
             pinned: None,
+            unpin_timer: None,
             editing: 0,
             list_scroll: ScrollHandle::new(),
             new_task_index: 0,
@@ -1140,6 +1148,14 @@ impl Render for TodoApp {
                         1 => {
                             this.tasks[i].toggle_done();
                             this.pinned = Some(i);
+                            this.unpin_timer = Some(cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(DOUBLE_CLICK_INTERVAL).await;
+                                this.update(cx, |this, cx| {
+                                    this.unpin();
+                                    cx.notify();
+                                })
+                                .ok();
+                            }));
                             this.move_cursor_to_task(i);
                             this.show_cursor = false;
                         }

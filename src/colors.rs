@@ -1,4 +1,5 @@
 pub const ACCENT: u32 = 0x90ff40;
+pub const DANGER: u32 = 0xe06c75;
 
 pub mod surface {
     pub const SUNKEN: u32 = 0x121212;

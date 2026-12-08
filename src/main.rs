@@ -6,16 +6,19 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use colors::{ACCENT, selection, surface};
+use components::button::{Button, ButtonCommon, ButtonSize, ButtonVariant};
 use components::checkbox::checkbox;
+use components::dropdown_menu::DropdownMenu;
+use components::icon_button::IconButton;
 use components::key_hint::key_hint;
 use components::task_item::{drag_preview, new_task_item, task_item, task_text};
 use components::text_input::{self, Submit, TextInput};
 use gpui::{
-    AnyElement, App, Application, AssetSource, Bounds, ClickEvent, Context, DispatchPhase,
+    AnyElement, App, Application, AssetSource, Bounds, ClickEvent, Context, Corner, DispatchPhase,
     DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, prelude::*,
-    px, rgb, rgba, size, transparent_black,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, anchored, canvas, deferred,
+    div, point, prelude::*, px, relative, rgb, rgba, size, transparent_black,
 };
 use views::app_wrapper::app_wrapper;
 use views::main_content::{
@@ -33,6 +36,7 @@ const FONTS: [&[u8]; 2] = [
 ];
 
 const CHECK_ICON: &str = "check.svg";
+const ELLIPSIS_ICON: &str = "ellipsis-vertical.svg";
 
 /// Serves the SVGs that `svg().path(...)` loads, embedded in the binary.
 struct Assets;
@@ -41,12 +45,15 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         Ok(match path {
             CHECK_ICON => Some(Cow::Borrowed(include_bytes!("../assets/check.svg"))),
+            ELLIPSIS_ICON => Some(Cow::Borrowed(include_bytes!(
+                "../assets/ellipsis-vertical.svg"
+            ))),
             _ => None,
         })
     }
 
     fn list(&self, _path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(vec![CHECK_ICON.into()])
+        Ok(vec![CHECK_ICON.into(), ELLIPSIS_ICON.into()])
     }
 }
 
@@ -238,12 +245,11 @@ struct TodoApp {
     list_scroll: ScrollHandle,
     /// Where the ghost row sits, and so where the next new task is inserted.
     new_task_index: usize,
-    /// Index of the task whose delete button is under the pointer. Tracked by
-    /// hand because gpui's `.hover()` can't change text color: text is laid out
-    /// before hover state is known, so only paint-time styles (like the
-    /// background) react to it.
-    hovered_delete: Option<usize>,
-    /// Same reason as `hovered_delete`.
+    /// Index into `tasks` of the task whose menu is open.
+    task_menu: Option<usize>,
+    /// The filter tab under the pointer. Tracked by hand because gpui's
+    /// `.hover()` can't change text color: text is laid out before hover state
+    /// is known, so only paint-time styles (like the background) react to it.
     hovered_filter: Option<Filter>,
     drag: Option<Drag>,
     box_select: Option<BoxSelect>,
@@ -335,7 +341,7 @@ impl TodoApp {
             editing: 0,
             list_scroll: ScrollHandle::new(),
             new_task_index: 0,
-            hovered_delete: None,
+            task_menu: None,
             hovered_filter: None,
             drag: None,
             box_select: None,
@@ -673,7 +679,6 @@ impl TodoApp {
             drag.task = task;
         }
         self.cursor = to;
-        self.hovered_delete = None;
         cx.notify();
     }
 
@@ -696,6 +701,14 @@ impl TodoApp {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Any key closes a task's menu; Esc does nothing else.
+        if self.task_menu.take().is_some() {
+            cx.notify();
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
+        }
         self.unpin();
         let ks = &event.keystroke;
         let key = ks.key.as_str();
@@ -800,6 +813,48 @@ impl TodoApp {
         // isn't also typed into the editor.
         cx.stop_propagation();
         cx.notify();
+    }
+}
+
+impl TodoApp {
+    /// The actions for task `i`, opened from its row's ⋮ button.
+    fn task_menu(&self, i: usize, cx: &mut Context<Self>) -> DropdownMenu {
+        DropdownMenu::new("task-menu")
+            .child(
+                Button::new("edit", "Edit")
+                    .ghost(true)
+                    .full_width(true)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.task_menu = None;
+                        if this.mode != Mode::Normal {
+                            this.enter_mode(Mode::Normal, window, cx);
+                        }
+                        this.unpin();
+                        this.move_cursor_to_task(i);
+                        this.enter_mode(Mode::Edit, window, cx);
+                        this.editor
+                            .update(cx, |editor, cx| editor.select_all_text(cx));
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("delete", "Delete")
+                    .variant(ButtonVariant::Danger)
+                    .ghost(true)
+                    .full_width(true)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.task_menu = None;
+                        // Finish any edit or selection first: removing a task
+                        // shifts the indexes.
+                        if this.mode != Mode::Normal {
+                            this.enter_mode(Mode::Normal, window, cx);
+                        }
+                        this.unpin();
+                        this.tasks.remove(i);
+                        this.clamp_cursor();
+                        cx.notify();
+                    })),
+            )
     }
 }
 
@@ -909,53 +964,71 @@ impl Render for TodoApp {
                 task_text(task.text.clone(), task.done).into_any_element()
             };
 
-            let delete = div()
-                .id(("delete", i))
-                .px_2()
-                .rounded_md()
-                .text_color(if self.hovered_delete == Some(i) {
-                    rgb(0xe06c75)
-                } else {
-                    rgb(0xffffff)
-                })
-                // Hidden (but still taking up space, so the row doesn't shift)
-                // until the pointer is over its row; always while it's edited.
-                .invisible()
+            let menu_open = self.task_menu == Some(i);
+            // Hidden (but still taking up space, so the row doesn't shift) until
+            // the pointer is over its row, unless its menu is open; always while
+            // the row is edited.
+            let menu_trigger = div()
+                .relative()
                 .flex_none()
-                .child("✕")
+                // One text line tall, so it lines up with the first line of a
+                // task that wraps.
+                .h(line_height)
+                .flex()
+                .items_center()
+                .when(!menu_open, |d| d.invisible())
                 .when(!editing, |d| {
                     d.group_hover(TASK_ROW, |style| style.visible())
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(0x4a2a2e)))
-                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            if *hovered {
-                                this.hovered_delete = Some(i);
-                            } else if this.hovered_delete == Some(i) {
-                                this.hovered_delete = None;
-                            }
-                            cx.notify();
-                        }))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            // Don't let the click reach the row, which would
-                            // toggle the (now removed) task.
+                })
+                .child(
+                    IconButton::new(("menu", i), ELLIPSIS_ICON)
+                        .ghost(true)
+                        .size(ButtonSize::Small)
+                        .selected(menu_open)
+                        .disabled(editing)
+                        // Opens on press, like most menus. Stopping the press
+                        // here keeps it from reaching the row (which would
+                        // toggle the task) and the app (which closes menus).
+                        .on_press(cx.listener(move |this, _, window, cx| {
+                            window.prevent_default();
                             cx.stop_propagation();
-                            // Finish any edit first: removing a task shifts the
-                            // indexes.
-                            if this.mode == Mode::Edit {
-                                this.enter_mode(Mode::Normal, window, cx);
+                            if this.task_menu == Some(i) {
+                                this.task_menu = None;
+                            } else {
+                                // Like clicking the row: the menu's task gets
+                                // the cursor.
+                                if this.mode != Mode::Normal {
+                                    this.enter_mode(Mode::Normal, window, cx);
+                                }
+                                if this.pinned != Some(i) {
+                                    this.unpin();
+                                }
+                                this.move_cursor_to_task(i);
+                                this.show_cursor = false;
+                                this.task_menu = Some(i);
                             }
-                            this.unpin();
-                            this.tasks.remove(i);
-                            this.clamp_cursor();
-                            // The next task slides under the pointer; let its
-                            // hover event decide whether it's highlighted.
-                            this.hovered_delete = None;
                             cx.notify();
-                        }))
+                        })),
+                )
+                .when(menu_open, |d| {
+                    // Hangs from the trigger's bottom-right corner; drawn last,
+                    // above everything else.
+                    d.child(
+                        div().absolute().top(relative(1.)).right_0().child(deferred(
+                            anchored()
+                                .anchor(Corner::TopRight)
+                                .offset(point(px(0.), px(4.)))
+                                .child(self.task_menu(i, cx)),
+                        )),
+                    )
                 });
 
             // Every row has a border so the cursor's outline doesn't shift layout.
-            let border: Hsla = if cursor_task == Some(i) {
+            let border: Hsla = if menu_open {
+                // Like a selection behind the command input: muted, so it
+                // doesn't compete with the menu.
+                rgb(surface::BORDER_MUTED).into()
+            } else if cursor_task == Some(i) {
                 // Muted behind the command input, so it doesn't compete with it.
                 if self.mode == Mode::Command {
                     rgb(surface::BORDER_MUTED).into()
@@ -967,8 +1040,10 @@ impl Render for TodoApp {
             };
 
             let selected = self.in_visual_selection() && selection.contains(&position);
-            let cursor_bar =
-                !self.show_cursor && self.mode == Mode::Normal && position == self.cursor;
+            let cursor_bar = !self.show_cursor
+                && self.mode == Mode::Normal
+                && position == self.cursor
+                && !menu_open;
             task_item(checkbox, label)
                 // A Visual selection reads as one block: only its outer
                 // corners are rounded.
@@ -1013,6 +1088,9 @@ impl Render for TodoApp {
                 .map(|d| {
                     if editing {
                         d.bg(rgb(surface::SUNKEN))
+                    } else if menu_open {
+                        d.bg(rgba(selection::MUTED))
+                            .hover(|style| style.bg(rgba(selection::MUTED)))
                     } else if selected {
                         d.hover(|style| style.bg(rgba(selection::HOVER)))
                     } else {
@@ -1067,7 +1145,7 @@ impl Render for TodoApp {
                             .bg(rgba(surface::BORDER_STRONG << 8 | 0x40)), // 25% opacity
                     )
                 })
-                .child(delete)
+                .child(menu_trigger)
         });
 
         let mut rows: Vec<AnyElement> = items.map(IntoElement::into_any_element).collect();
@@ -1210,6 +1288,7 @@ impl Render for TodoApp {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     this.show_cursor = false;
+                    this.task_menu = None;
                     if this.mode == Mode::Visual {
                         this.enter_mode(Mode::Normal, window, cx);
                     }

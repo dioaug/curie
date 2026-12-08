@@ -2,19 +2,42 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, RenderOnce, Rgba, Stateful, StatefulInteractiveElement, Styled, Window,
-    div, prelude::FluentBuilder, px, rgb, rgba,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, Rgba, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 
-use crate::colors::{ACCENT, surface};
+use crate::colors::{ACCENT, DANGER, surface};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
     Primary,
     #[default]
     Secondary,
-    /// No background or border until hovered; ignores `outline`.
+    /// Like Primary, in red, for destructive actions.
+    Danger,
+}
+
+/// How a variant's color is applied: set by `outline` and `ghost`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fill {
+    Filled,
+    /// A visible border around a transparent background.
+    Outline,
+    /// No background or border until hovered.
     Ghost,
+}
+
+impl Fill {
+    /// Ghost wins if both are set.
+    fn new(outline: bool, ghost: bool) -> Self {
+        if ghost {
+            Fill::Ghost
+        } else if outline {
+            Fill::Outline
+        } else {
+            Fill::Filled
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -81,47 +104,72 @@ struct Colors {
 
 impl ButtonVariant {
     /// For icons in the button: svgs don't inherit the text color.
-    pub fn text_color(self, outline: bool) -> Rgba {
-        self.colors(outline).text
+    pub fn text_color(self, outline: bool, ghost: bool) -> Rgba {
+        self.colors(Fill::new(outline, ghost)).text
     }
 
-    /// Filled buttons fade (Primary) or lighten (Secondary) as they're hovered
-    /// and pressed; outlined and ghost ones fill in.
-    fn colors(self, outline: bool) -> Colors {
+    fn colors(self, fill: Fill) -> Colors {
+        match self {
+            ButtonVariant::Primary => Self::solid(ACCENT, fill),
+            ButtonVariant::Danger => Self::solid(DANGER, fill),
+            ButtonVariant::Secondary => Self::neutral(fill),
+        }
+    }
+
+    /// A strong color. Filled, it fades as it's hovered and pressed; outlined
+    /// and ghost, the text takes the color and the background fills in with it.
+    fn solid(color: u32, fill: Fill) -> Colors {
         let transparent = rgba(0x00000000);
-        match (self, outline) {
-            (ButtonVariant::Primary, false) => Colors {
-                background: rgb(ACCENT),
-                hover: rgba(ACCENT << 8 | 0xd9),   // 85% opacity
-                pressed: rgba(ACCENT << 8 | 0xb3), // 70% opacity
+        match fill {
+            Fill::Filled => Colors {
+                background: rgb(color),
+                hover: rgba(color << 8 | 0xd9),   // 85% opacity
+                pressed: rgba(color << 8 | 0xb3), // 70% opacity
                 border: transparent,
                 text: rgb(surface::BASE),
             },
-            (ButtonVariant::Primary, true) => Colors {
+            Fill::Outline => Colors {
                 background: transparent,
-                hover: rgba(ACCENT << 8 | 0x26),   // 15% opacity
-                pressed: rgba(ACCENT << 8 | 0x40), // 25% opacity
-                border: rgba(ACCENT << 8 | 0x40),  // 25% opacity
-                text: rgb(ACCENT),
+                hover: rgba(color << 8 | 0x26),   // 15% opacity
+                pressed: rgba(color << 8 | 0x40), // 25% opacity
+                border: rgba(color << 8 | 0x40),  // 25% opacity
+                text: rgb(color),
             },
-            (ButtonVariant::Secondary, false) => Colors {
+            Fill::Ghost => Colors {
+                background: transparent,
+                hover: rgba(color << 8 | 0x26),   // 15% opacity
+                pressed: rgba(color << 8 | 0x40), // 25% opacity
+                border: transparent,
+                text: rgb(color),
+            },
+        }
+    }
+
+    /// Greys: filled, it lightens as it's hovered and pressed; outlined and
+    /// ghost, the background fills in.
+    fn neutral(fill: Fill) -> Colors {
+        let transparent = rgba(0x00000000);
+        match fill {
+            Fill::Filled => Colors {
                 background: rgb(surface::RAISED1),
                 hover: rgb(surface::RAISED2),
                 pressed: rgb(surface::BORDER),
                 border: transparent,
                 text: rgb(0xe6e6e6),
             },
-            (ButtonVariant::Secondary, true) => Colors {
+            Fill::Outline => Colors {
                 background: transparent,
                 hover: rgb(surface::RAISED1),
                 pressed: rgba(surface::BORDER_MUTED << 8 | 0x99), // 60% opacity
                 border: rgb(surface::RAISED1),
                 text: rgb(0xe6e6e6),
             },
-            (ButtonVariant::Ghost, _) => Colors {
+            Fill::Ghost => Colors {
                 background: transparent,
-                hover: rgb(surface::RAISED1),
-                pressed: rgba(surface::BORDER_MUTED << 8 | 0x99), // 60% opacity
+                // Translucent white, so it lightens whatever it's on (the page,
+                // a menu, a hovered row) by the same amount.
+                hover: rgba(0xffffff19),   // RAISED1 when over BASE
+                pressed: rgba(0xffffff0f), // 6% opacity
                 border: transparent,
                 text: rgb(0xe6e6e6),
             },
@@ -130,6 +178,7 @@ impl ButtonVariant {
 }
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// What every kind of button has, whatever it shows.
 pub struct ButtonBase {
@@ -137,8 +186,11 @@ pub struct ButtonBase {
     variant: ButtonVariant,
     size: ButtonSize,
     outline: bool,
+    ghost: bool,
     disabled: bool,
+    selected: bool,
     on_click: Option<ClickHandler>,
+    on_press: Option<PressHandler>,
 }
 
 impl ButtonBase {
@@ -148,8 +200,11 @@ impl ButtonBase {
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             outline: false,
+            ghost: false,
             disabled: false,
+            selected: false,
             on_click: None,
+            on_press: None,
         }
     }
 
@@ -158,14 +213,15 @@ impl ButtonBase {
     }
 
     pub(super) fn text_color(&self) -> Rgba {
-        self.variant.text_color(self.outline)
+        self.variant.text_color(self.outline, self.ghost)
     }
 
     /// The button's box: its height, colors, border, corners and how it
     /// reacts to the pointer. Callers set the width and add the content.
     pub(super) fn render(self) -> Stateful<Div> {
-        let colors = self.variant.colors(self.outline);
+        let colors = self.variant.colors(Fill::new(self.outline, self.ghost));
         let on_click = self.on_click;
+        let on_press = self.on_press;
         div()
             .id(self.id)
             .flex_none()
@@ -176,7 +232,11 @@ impl ButtonBase {
             .rounded_md()
             .border_2()
             .border_color(colors.border)
-            .bg(colors.background)
+            .bg(if self.selected {
+                colors.hover
+            } else {
+                colors.background
+            })
             .text_color(colors.text)
             .map(|d| {
                 if self.disabled {
@@ -187,6 +247,11 @@ impl ButtonBase {
                         .active(move |style| style.bg(colors.pressed))
                         .when_some(on_click, |d, handler| {
                             d.on_click(move |event, window, cx| handler(event, window, cx))
+                        })
+                        .when_some(on_press, |d, handler| {
+                            d.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                handler(event, window, cx)
+                            })
                         })
                 }
             })
@@ -213,14 +278,36 @@ pub trait ButtonCommon: Sized {
         self
     }
 
+    /// No background or border until hovered. Wins over `outline`.
+    fn ghost(mut self, ghost: bool) -> Self {
+        self.base().ghost = ghost;
+        self
+    }
+
     /// Faded, and ignores the pointer: no hover and no clicks.
     fn disabled(mut self, disabled: bool) -> Self {
         self.base().disabled = disabled;
         self
     }
 
+    /// Keeps the hover color, e.g. while the menu it opens is open.
+    fn selected(mut self, selected: bool) -> Self {
+        self.base().selected = selected;
+        self
+    }
+
     fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.base().on_click = Some(Box::new(handler));
+        self
+    }
+
+    /// Runs as soon as the button is pressed, before it's released; menus
+    /// usually open this way.
+    fn on_press(
+        mut self,
+        handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.base().on_press = Some(Box::new(handler));
         self
     }
 }
@@ -231,6 +318,7 @@ pub struct Button {
     content: AnyElement,
     left: Option<AnyElement>,
     right: Option<AnyElement>,
+    full_width: bool,
 }
 
 impl Button {
@@ -241,6 +329,7 @@ impl Button {
             content: content.into_any_element(),
             left: None,
             right: None,
+            full_width: false,
         }
     }
 
@@ -253,6 +342,13 @@ impl Button {
     /// Shown after the content, e.g. a key hint.
     pub fn right(mut self, element: impl IntoElement) -> Self {
         self.right = Some(element.into_any_element());
+        self
+    }
+
+    /// Fills its container's width, with the content at the start, e.g. for
+    /// the items of a menu.
+    pub fn full_width(mut self, full_width: bool) -> Self {
+        self.full_width = full_width;
         self
     }
 }
@@ -270,6 +366,7 @@ impl RenderOnce for Button {
             content,
             left,
             right,
+            full_width,
         } = self;
         let size = base.size();
         let metrics = size.metrics();
@@ -285,6 +382,7 @@ impl RenderOnce for Button {
             .pl(side_padding(left.is_some()))
             .pr(side_padding(right.is_some()))
             .gap(metrics.gap)
+            .when(full_width, |d| d.w_full().justify_start())
             .map(|d| match size {
                 ButtonSize::Small => d.text_xs(),
                 ButtonSize::Medium => d.text_sm(),

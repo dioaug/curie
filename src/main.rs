@@ -19,7 +19,8 @@ const APP_TITLE: &str = "Curie";
 
 const CONTENT_MAX_WIDTH: Pixels = px(720.);
 const SIDEBAR_WIDTH: Pixels = px(280.);
-const HEADER_HEIGHT: Pixels = px(48.);
+const HEADER_HEIGHT: Pixels = px(58.);
+const FOOTER_HEIGHT: Pixels = px(50.);
 
 const FONT_FAMILY: &str = "Roboto";
 const FONTS: [&[u8]; 2] = [
@@ -1213,8 +1214,6 @@ impl Render for TodoApp {
         }
 
         let header = div()
-            .h(HEADER_HEIGHT)
-            .flex_none()
             .flex()
             .items_center()
             .justify_between()
@@ -1390,12 +1389,14 @@ impl Render for TodoApp {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .gap_3()
                     .child(
                         div()
                             .w_full()
+                            .h(HEADER_HEIGHT)
+                            .flex_none()
+                            .flex()
+                            .items_center()
                             .px(ROOT_PADDING)
-                            .pt(ROOT_PADDING)
                             .child(header.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
                     )
                     .child(
@@ -1413,6 +1414,7 @@ impl Render for TodoApp {
                                     .w_full()
                                     .max_w(CONTENT_MAX_WIDTH)
                                     .mx_auto()
+                                    .py_3()
                                     .flex()
                                     .flex_col()
                                     .overflow_y_scroll()
@@ -1425,8 +1427,11 @@ impl Render for TodoApp {
                     .child(
                         div()
                             .w_full()
+                            .h(FOOTER_HEIGHT)
+                            .flex_none()
+                            .flex()
+                            .items_center()
                             .px(ROOT_PADDING)
-                            .pb(ROOT_PADDING)
                             .child(footer.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
                     ),
             )

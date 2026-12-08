@@ -51,7 +51,7 @@ pub fn new_task_item(input: impl IntoElement, line_height: Pixels) -> Div {
 /// The copy of a dragged task's row that follows the pointer.
 pub fn drag_preview(task: &Task, line_height: Pixels) -> Div {
     task_item(
-        checkbox(task.done, line_height),
+        checkbox(task.done, false, line_height),
         task_text(task.text.clone(), task.done),
     )
     .border_color(rgb(ACCENT))

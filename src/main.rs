@@ -4,10 +4,11 @@ mod views;
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::time::Instant;
 
 use colors::{ACCENT, selection, surface};
 use components::button::{Button, ButtonCommon, ButtonSize, ButtonVariant};
-use components::checkbox::checkbox;
+use components::checkbox::{CHECK_DURATION, checkbox};
 use components::dropdown_menu::DropdownMenu;
 use components::icon_button::IconButton;
 use components::key_hint::key_hint;
@@ -133,6 +134,36 @@ impl Filter {
 struct Task {
     text: String,
     done: bool,
+    completed_at: Option<Instant>,
+}
+
+impl Task {
+    fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            done: false,
+            completed_at: None,
+        }
+    }
+
+    fn set_done(&mut self, done: bool) {
+        if done && !self.done {
+            self.completed_at = Some(Instant::now());
+        }
+        self.done = done;
+    }
+
+    fn toggle_done(&mut self) {
+        self.set_done(!self.done);
+    }
+
+    /// Completed recently enough that its checkmark is still drawing in.
+    fn just_completed(&self) -> bool {
+        self.done
+            && self
+                .completed_at
+                .is_some_and(|at| at.elapsed() < CHECK_DURATION)
+    }
 }
 
 /// The value gpui carries while a task row is dragged. Which task it is lives
@@ -278,13 +309,7 @@ impl TodoApp {
                     let index = visible.get(position).copied().unwrap_or_else(|| {
                         visible.last().map_or(this.tasks.len(), |&last| last + 1)
                     });
-                    this.tasks.insert(
-                        index,
-                        Task {
-                            text: text.to_owned(),
-                            done: false,
-                        },
-                    );
+                    this.tasks.insert(index, Task::new(text));
                     this.cursor = position;
                     // The next one goes below this one, like Vim's o/O.
                     this.new_task_index = position + 1;
@@ -487,7 +512,7 @@ impl TodoApp {
         let selected = self.selected_tasks();
         let all_done = selected.iter().all(|&i| self.tasks[i].done);
         for i in selected {
-            self.tasks[i].done = !all_done;
+            self.tasks[i].set_done(!all_done);
         }
         // Toggled tasks may have left the filtered list.
         self.clamp_cursor();
@@ -950,11 +975,11 @@ impl Render for TodoApp {
             // being edited, which ignores them (they're for the editor).
             let checkbox = div()
                 .id(("checkbox", i))
-                .child(checkbox(task.done, line_height))
+                .child(checkbox(task.done, task.just_completed(), line_height))
                 .when(editing, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.tasks[i].done = !this.tasks[i].done;
+                        this.tasks[i].toggle_done();
                         cx.notify();
                     }))
                 });
@@ -1113,14 +1138,14 @@ impl Render for TodoApp {
                     }
                     match event.click_count() {
                         1 => {
-                            this.tasks[i].done = !this.tasks[i].done;
+                            this.tasks[i].toggle_done();
                             this.pinned = Some(i);
                             this.move_cursor_to_task(i);
                             this.show_cursor = false;
                         }
                         2 => {
                             // Undo the first click's toggle.
-                            this.tasks[i].done = !this.tasks[i].done;
+                            this.tasks[i].toggle_done();
                             this.unpin();
                             this.move_cursor_to_task(i);
                             this.enter_mode(Mode::Edit, window, cx);

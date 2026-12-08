@@ -1,29 +1,67 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, Div, IntoElement, ParentElement, Pixels, Styled, div,
-    prelude::FluentBuilder, pulsating_between, rgb, rgba, svg,
+    Animation, AnimationExt, AnyElement, Div, IntoElement, ParentElement, Pixels, Styled, div,
+    ease_out_quint, prelude::FluentBuilder, pulsating_between, px, rgb, rgba, svg,
 };
 
 use crate::CHECK_ICON;
 use crate::colors::{self, ACCENT, surface};
 
-pub fn checkbox(done: bool, line_height: Pixels) -> impl IntoElement {
+/// How long the checkmark takes to draw itself.
+const DRAW_DURATION: Duration = Duration::from_millis(250);
+/// How long the ripple takes to spread and fade.
+const RIPPLE_DURATION: Duration = Duration::from_millis(1000);
+/// How long checking a box animates for, all effects included.
+pub const CHECK_DURATION: Duration = RIPPLE_DURATION;
+
+/// The box's side; `size_5`.
+const BOX_SIZE: f32 = 20.;
+/// The box's corner radius; `rounded_sm`.
+const BOX_RADIUS: f32 = 4.;
+/// How far the ripple spreads from the box's edge.
+const RIPPLE_SPREAD: f32 = 8.;
+
+/// `animate` plays the checking effects, for a task that was just completed:
+/// a ripple spreads from the box and the checkmark draws in.
+pub fn checkbox(done: bool, animate: bool, line_height: Pixels) -> impl IntoElement {
+    let check_box = check_box().map(|d| {
+        if done {
+            d.bg(rgb(ACCENT)).child(check_mark(animate))
+        } else {
+            d.border_2().border_color(rgb(surface::BORDER_STRONG))
+        }
+    });
+    if !(done && animate) {
+        return line_box(line_height, check_box);
+    }
     line_box(
         line_height,
-        check_box().map(|d| {
-            if done {
-                d.bg(rgb(ACCENT)).child(
-                    svg()
-                        .path(CHECK_ICON)
-                        .size_4()
-                        .text_color(rgb(surface::BASE)),
-                )
-            } else {
-                d.border_2().border_color(rgb(surface::BORDER_STRONG))
-            }
-        }),
+        // The ripple is positioned against the box.
+        div().relative().child(ripple()).child(check_box),
     )
+}
+
+/// A ring that spreads out from the box and fades.
+fn ripple() -> impl IntoElement {
+    div()
+        .absolute()
+        .border_3()
+        .border_color(rgb(ACCENT))
+        .with_animation(
+            "check-ripple",
+            Animation::new(RIPPLE_DURATION).with_easing(ease_out_quint()),
+            |ring, t| {
+                let spread = RIPPLE_SPREAD * t;
+                ring.size(px(BOX_SIZE + 2. * spread))
+                    .left(px(-spread))
+                    .top(px(-spread))
+                    // An outline's corners curve around the box's, so they
+                    // round more the further out it is.
+                    .rounded(px(BOX_RADIUS + spread))
+                    .opacity(0.6 * (1. - t))
+            },
+        )
 }
 
 /// The new task's checkbox: faded, with a pulsing square inside.
@@ -47,6 +85,36 @@ pub fn pending_checkbox(line_height: Pixels) -> impl IntoElement {
                     ),
             ),
     )
+}
+
+fn check_mark(animate: bool) -> AnyElement {
+    let mark = svg()
+        .flex_none()
+        .path(CHECK_ICON)
+        .size_4()
+        .text_color(rgb(surface::BASE));
+    if !animate {
+        return mark.into_any_element();
+    }
+    // Drawn from left to right: a window over the mark widens to show it.
+    div()
+        .relative()
+        .size_4()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .overflow_hidden()
+                .child(mark)
+                .with_animation(
+                    "check-mark",
+                    Animation::new(DRAW_DURATION).with_easing(ease_out_quint()),
+                    |reveal, delta| reveal.w(px(16.) * delta),
+                ),
+        )
+        .into_any_element()
 }
 
 fn check_box() -> Div {

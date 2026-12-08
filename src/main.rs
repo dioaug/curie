@@ -1,5 +1,6 @@
 mod colors;
 mod text_input;
+mod views;
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -14,15 +15,16 @@ use gpui::{
     canvas, div, prelude::*, pulsating_between, px, rgb, rgba, size, svg, transparent_black,
 };
 use text_input::{Submit, TextInput};
+use views::app_wrapper::app_wrapper;
+use views::main_content::{
+    main_content, main_content_footer, main_content_header, main_content_wrapper,
+};
+use views::sidebar::{SIDEBAR_WIDTH, sidebar};
 
 const APP_TITLE: &str = "Curie";
 
 const CONTENT_MAX_WIDTH: Pixels = px(720.);
-const SIDEBAR_WIDTH: Pixels = px(280.);
-const HEADER_HEIGHT: Pixels = px(58.);
-const FOOTER_HEIGHT: Pixels = px(50.);
 
-const FONT_FAMILY: &str = "Roboto";
 const FONTS: [&[u8]; 2] = [
     include_bytes!("../assets/fonts/Roboto-Regular.ttf"),
     include_bytes!("../assets/fonts/Roboto-Bold.ttf"),
@@ -150,8 +152,6 @@ struct BoxSelect {
 
 /// How far the pointer has to move before a press becomes a selection box.
 const BOX_SELECT_THRESHOLD: f32 = 4.;
-
-const ROOT_PADDING: Pixels = px(16.);
 
 fn clamp_px(value: Pixels, low: Pixels, high: Pixels) -> Pixels {
     if value < low {
@@ -1330,29 +1330,7 @@ impl Render for TodoApp {
             .child(self.mode.label());
         let footer = div().flex().child(mode_indicator);
 
-        let sidebar = div()
-            .flex_none()
-            .w(SIDEBAR_WIDTH)
-            .h_full()
-            .p(ROOT_PADDING)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .bg(rgb(surface::SIDEBAR))
-            .text_sm()
-            .text_color(rgb(0x9a9a9a))
-            .children(["Item1", "Item2", "Item3", "Item4"].map(|label| {
-                div()
-                    .id(label)
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|d| d.bg(rgb(surface::RAISED)))
-                    .child(label)
-            }));
-
-        div()
+        app_wrapper()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             // Dropping anywhere ends a drag; the task has already moved.
@@ -1373,67 +1351,25 @@ impl Render for TodoApp {
                     cx.notify();
                 }),
             )
-            .relative()
-            .size_full()
-            .flex()
-            .bg(rgb(surface::BASE))
-            .font_family(FONT_FAMILY)
-            .text_color(rgb(0xe6e6e6))
-            .child(sidebar)
-            // Three full-width bands, each centring its content at up to
-            // CONTENT_MAX_WIDTH.
+            .child(sidebar())
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(
+                main_content_wrapper()
+                    .child(main_content_header(header, CONTENT_MAX_WIDTH))
+                    .child(main_content(
                         div()
-                            .w_full()
-                            .h(HEADER_HEIGHT)
-                            .flex_none()
+                            .id("tasks")
+                            .track_scroll(&self.list_scroll)
+                            .py_3()
                             .flex()
-                            .items_center()
-                            .px(ROOT_PADDING)
-                            .child(header.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex_1()
-                            // Lets the list shrink and scroll instead of growing this.
-                            .min_h(px(0.))
-                            .px(ROOT_PADDING)
-                            .flex()
-                            .child(
-                                div()
-                                    .id("tasks")
-                                    .track_scroll(&self.list_scroll)
-                                    .w_full()
-                                    .max_w(CONTENT_MAX_WIDTH)
-                                    .mx_auto()
-                                    .py_3()
-                                    .flex()
-                                    .flex_col()
-                                    .overflow_y_scroll()
-                                    .children(rows)
-                                    .when(visible.is_empty() && self.mode != Mode::New, |d| {
-                                        d.child(empty_hint)
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .h(FOOTER_HEIGHT)
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .px(ROOT_PADDING)
-                            .child(footer.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()),
-                    ),
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .children(rows)
+                            .when(visible.is_empty() && self.mode != Mode::New, |d| {
+                                d.child(empty_hint)
+                            }),
+                        CONTENT_MAX_WIDTH,
+                    ))
+                    .child(main_content_footer(footer, None)),
             )
             .children(drag_preview)
             .children(selection_box)

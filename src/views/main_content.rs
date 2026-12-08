@@ -1,0 +1,64 @@
+use gpui::{Div, IntoElement, ParentElement, Pixels, Styled, div, px};
+
+pub const ROOT_PADDING: Pixels = px(16.);
+
+const HEADER_HEIGHT: Pixels = px(58.);
+const FOOTER_HEIGHT: Pixels = px(50.);
+
+/// The column of bands, filling the space beside the sidebar.
+pub fn main_content_wrapper() -> Div {
+    div().flex_1().min_w(px(0.)).h_full().flex().flex_col()
+}
+
+pub fn main_content_header(
+    content: impl Styled + IntoElement,
+    max_width: impl Into<Option<Pixels>>,
+) -> Div {
+    fixed_band(HEADER_HEIGHT, content, max_width.into())
+}
+
+/// Takes the height the header and footer leave. The content is stretched to
+/// that height, so a scrolling list scrolls inside it.
+pub fn main_content(
+    content: impl Styled + IntoElement,
+    max_width: impl Into<Option<Pixels>>,
+) -> Div {
+    div()
+        .w_full()
+        .flex_1()
+        // Lets the content shrink and scroll instead of growing the band.
+        .min_h(px(0.))
+        .px(ROOT_PADDING)
+        .flex()
+        .child(constrain(content, max_width.into()))
+}
+
+pub fn main_content_footer(
+    content: impl Styled + IntoElement,
+    max_width: impl Into<Option<Pixels>>,
+) -> Div {
+    fixed_band(FOOTER_HEIGHT, content, max_width.into())
+}
+
+fn fixed_band(
+    height: Pixels,
+    content: impl Styled + IntoElement,
+    max_width: Option<Pixels>,
+) -> Div {
+    div()
+        .w_full()
+        .h(height)
+        .flex_none()
+        .flex()
+        .items_center()
+        .px(ROOT_PADDING)
+        .child(constrain(content, max_width))
+}
+
+fn constrain<E: Styled>(content: E, max_width: Option<Pixels>) -> E {
+    let content = content.w_full();
+    match max_width {
+        Some(width) if width > px(0.) => content.max_w(width).mx_auto(),
+        _ => content,
+    }
+}

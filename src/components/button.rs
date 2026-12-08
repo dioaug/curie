@@ -1,9 +1,9 @@
 #![allow(dead_code, reason = "reusable component")]
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, RenderOnce, Rgba, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px, rgb, rgba,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Pixels, RenderOnce, Rgba, Stateful, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder, px, rgb, rgba,
 };
 
 use crate::colors::{ACCENT, surface};
@@ -26,19 +26,21 @@ pub enum ButtonSize {
 }
 
 #[derive(Clone, Copy)]
-struct Metrics {
-    height: Pixels,
+pub(super) struct Metrics {
+    pub(super) height: Pixels,
     /// Horizontal padding on a side with only text
-    padding: Pixels,
+    pub(super) padding: Pixels,
     /// Horizontal padding on a side with extra content
-    slot_padding: Pixels,
-    gap: Pixels,
+    pub(super) slot_padding: Pixels,
+    pub(super) gap: Pixels,
     /// How far the content is moved down
-    text_offset: Pixels,
+    pub(super) text_offset: Pixels,
+    /// An icon button's icon
+    pub(super) icon_size: Pixels,
 }
 
 impl ButtonSize {
-    fn metrics(self) -> Metrics {
+    pub(super) fn metrics(self) -> Metrics {
         match self {
             ButtonSize::Small => Metrics {
                 height: px(24.),
@@ -46,6 +48,7 @@ impl ButtonSize {
                 slot_padding: px(6.),
                 gap: px(6.),
                 text_offset: px(1.),
+                icon_size: px(14.),
             },
             ButtonSize::Medium => Metrics {
                 height: px(32.),
@@ -53,6 +56,7 @@ impl ButtonSize {
                 slot_padding: px(8.),
                 gap: px(8.),
                 text_offset: px(0.),
+                icon_size: px(16.),
             },
             ButtonSize::Large => Metrics {
                 height: px(40.),
@@ -60,6 +64,7 @@ impl ButtonSize {
                 slot_padding: px(12.),
                 gap: px(8.),
                 text_offset: px(1.),
+                icon_size: px(20.),
             },
         }
     }
@@ -126,12 +131,9 @@ impl ButtonVariant {
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-#[derive(IntoElement)]
-pub struct Button {
+/// What every kind of button has, whatever it shows.
+pub struct ButtonBase {
     id: ElementId,
-    content: AnyElement,
-    left: Option<AnyElement>,
-    right: Option<AnyElement>,
     variant: ButtonVariant,
     size: ButtonSize,
     outline: bool,
@@ -139,19 +141,106 @@ pub struct Button {
     on_click: Option<ClickHandler>,
 }
 
-impl Button {
-    /// `content` is any element; a string becomes its text.
-    pub fn new(id: impl Into<ElementId>, content: impl IntoElement) -> Self {
+impl ButtonBase {
+    pub(super) fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
-            content: content.into_any_element(),
-            left: None,
-            right: None,
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             outline: false,
             disabled: false,
             on_click: None,
+        }
+    }
+
+    pub(super) fn size(&self) -> ButtonSize {
+        self.size
+    }
+
+    pub(super) fn text_color(&self) -> Rgba {
+        self.variant.text_color(self.outline)
+    }
+
+    /// The button's box: its height, colors, border, corners and how it
+    /// reacts to the pointer. Callers set the width and add the content.
+    pub(super) fn render(self) -> Stateful<Div> {
+        let colors = self.variant.colors(self.outline);
+        let on_click = self.on_click;
+        div()
+            .id(self.id)
+            .flex_none()
+            .h(self.size.metrics().height)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .border_2()
+            .border_color(colors.border)
+            .bg(colors.background)
+            .text_color(colors.text)
+            .map(|d| {
+                if self.disabled {
+                    d.opacity(0.5).cursor_not_allowed()
+                } else {
+                    d.cursor_pointer()
+                        .hover(move |style| style.bg(colors.hover))
+                        .active(move |style| style.bg(colors.pressed))
+                        .when_some(on_click, |d, handler| {
+                            d.on_click(move |event, window, cx| handler(event, window, cx))
+                        })
+                }
+            })
+    }
+}
+
+/// The options every kind of button takes. Import it to call them.
+pub trait ButtonCommon: Sized {
+    fn base(&mut self) -> &mut ButtonBase;
+
+    fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.base().variant = variant;
+        self
+    }
+
+    fn size(mut self, size: ButtonSize) -> Self {
+        self.base().size = size;
+        self
+    }
+
+    /// A visible border around a transparent background.
+    fn outline(mut self, outline: bool) -> Self {
+        self.base().outline = outline;
+        self
+    }
+
+    /// Faded, and ignores the pointer: no hover and no clicks.
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.base().disabled = disabled;
+        self
+    }
+
+    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.base().on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Button {
+    base: ButtonBase,
+    content: AnyElement,
+    left: Option<AnyElement>,
+    right: Option<AnyElement>,
+}
+
+impl Button {
+    /// `content` is any element; a string becomes its text.
+    pub fn new(id: impl Into<ElementId>, content: impl IntoElement) -> Self {
+        Self {
+            base: ButtonBase::new(id),
+            content: content.into_any_element(),
+            left: None,
+            right: None,
         }
     }
 
@@ -166,52 +255,23 @@ impl Button {
         self.right = Some(element.into_any_element());
         self
     }
+}
 
-    pub fn variant(mut self, variant: ButtonVariant) -> Self {
-        self.variant = variant;
-        self
-    }
-
-    pub fn size(mut self, size: ButtonSize) -> Self {
-        self.size = size;
-        self
-    }
-
-    /// A visible border around a transparent background.
-    pub fn outline(mut self, outline: bool) -> Self {
-        self.outline = outline;
-        self
-    }
-
-    /// Faded, and ignores the pointer: no hover and no clicks.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Box::new(handler));
-        self
+impl ButtonCommon for Button {
+    fn base(&mut self) -> &mut ButtonBase {
+        &mut self.base
     }
 }
 
 impl RenderOnce for Button {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self {
-            id,
+            base,
             content,
             left,
             right,
-            variant,
-            size,
-            outline,
-            disabled,
-            on_click,
         } = self;
-        let colors = variant.colors(outline);
+        let size = base.size();
         let metrics = size.metrics();
         let side_padding = |has_content: bool| {
             if has_content {
@@ -221,39 +281,16 @@ impl RenderOnce for Button {
             }
         };
 
-        div()
-            .id(id)
-            .flex_none()
-            .h(metrics.height)
+        base.render()
             .pl(side_padding(left.is_some()))
             .pr(side_padding(right.is_some()))
-            .flex()
-            .items_center()
-            .justify_center()
             .gap(metrics.gap)
-            .rounded_md()
-            .border_2()
-            .border_color(colors.border)
-            .bg(colors.background)
-            .text_color(colors.text)
             .map(|d| match size {
                 ButtonSize::Small => d.text_xs(),
                 ButtonSize::Medium => d.text_sm(),
                 ButtonSize::Large => d.text_base(),
             })
             .font_weight(FontWeight::BOLD)
-            .map(|d| {
-                if disabled {
-                    d.opacity(0.5).cursor_not_allowed()
-                } else {
-                    d.cursor_pointer()
-                        .hover(move |style| style.bg(colors.hover))
-                        .active(move |style| style.bg(colors.pressed))
-                        .when_some(on_click, |d, handler| {
-                            d.on_click(move |event, window, cx| handler(event, window, cx))
-                        })
-                }
-            })
             .children(left)
             .child(div().relative().top(metrics.text_offset).child(content))
             .children(right)

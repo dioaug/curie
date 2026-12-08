@@ -707,6 +707,14 @@ impl TextLayout {
     }
 }
 
+/// Unrounded, unlike `Window::line_height`: as gpui's own text uses, so a
+/// wrapped task is as tall in the editor as it is when shown.
+fn line_height(window: &Window) -> Pixels {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    style.line_height.to_pixels(font_size.into(), window.rem_size())
+}
+
 struct TextElement {
     input: Entity<TextInput>,
 }
@@ -821,7 +829,7 @@ impl Element for TextElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        let line_height = window.line_height();
+        let line_height = line_height(window);
 
         if !self.input.read(cx).wrap {
             style.size.height = line_height.into();
@@ -876,7 +884,7 @@ impl Element for TextElement {
         let cursor_visible = input.cursor_visible;
         let wrap = input.wrap;
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
-        let line_height = window.line_height();
+        let line_height = line_height(window);
 
         let layout = if wrap {
             // The text never contains newlines, so it shapes as one line.
@@ -983,7 +991,7 @@ impl Element for TextElement {
         });
 
         let layout = prepaint.layout.take().unwrap();
-        let line_height = window.line_height();
+        let line_height = line_height(window);
         // Clip to the text area so scrolled-away text doesn't spill into the
         // padding; widened by the cursor so it shows at the very end of a line.
         let mut clip = bounds;

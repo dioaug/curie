@@ -14,7 +14,7 @@ use components::icon_button::IconButton;
 use components::key_hint::key_hint;
 use components::scroll_area::{ScrollArea, ScrollbarVisibility};
 use components::task_item::{drag_preview, new_task_item, task_item, task_text};
-use components::text_input::{self, Submit, TextInput};
+use components::text_input::{self, Edited, Submit, TextInput};
 use gpui::{
     AnyElement, App, Application, AssetSource, Bounds, ClickEvent, Context, Corner, DispatchPhase,
     DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, MouseButton,
@@ -188,12 +188,32 @@ impl Render for NoDragPreview {
 
 /// A selection box being drawn with the mouse.
 struct BoxSelect {
+    /// Where it was pressed, on screen at the time: see `start`.
     start: Point<Pixels>,
+    /// The list's scroll offset when it was pressed.
+    start_scroll: Pixels,
     current: Point<Pixels>,
     /// Set once the pointer has moved far enough, so a plain click on empty
     /// space doesn't select anything.
     active: bool,
+    /// When the list last scrolled for the box, to scroll by the time since.
+    scrolled_at: Option<Instant>,
 }
+
+impl BoxSelect {
+    /// Where it was pressed, on screen now: it moves with the list as the list
+    /// scrolls, so it can be off-screen.
+    fn start(&self, scroll: Pixels) -> Point<Pixels> {
+        point(self.start.x, self.start.y + scroll - self.start_scroll)
+    }
+}
+
+/// How close to the list's top or bottom a dragged task or selection box
+/// starts scrolling it.
+const DRAG_SCROLL_EDGE: Pixels = px(40.);
+/// The fastest the list scrolls for them, in pixels a second: reached
+/// `DRAG_SCROLL_EDGE` past the list's edge.
+const DRAG_SCROLL_SPEED: f32 = 1000.;
 
 /// How far the pointer has to move before a press becomes a selection box.
 const BOX_SELECT_THRESHOLD: f32 = 4.;
@@ -206,6 +226,43 @@ fn clamp_px(value: Pixels, low: Pixels, high: Pixels) -> Pixels {
     } else {
         value
     }
+}
+
+/// For a drag held at `y`: if it's near or past the list's top or bottom,
+/// scrolls the list that way, faster the further out it is. Called every
+/// frame; `scrolled_at` keeps the time between calls. Returns whether it
+/// scrolled (or just started), so whether to call again next frame.
+fn scroll_list_at_edge(list: &ScrollHandle, y: Pixels, scrolled_at: &mut Option<Instant>) -> bool {
+    let bounds = list.bounds();
+    let (direction, depth) = if y < bounds.top() + DRAG_SCROLL_EDGE {
+        (1., bounds.top() + DRAG_SCROLL_EDGE - y)
+    } else if y > bounds.bottom() - DRAG_SCROLL_EDGE {
+        (-1., y - (bounds.bottom() - DRAG_SCROLL_EDGE))
+    } else {
+        *scrolled_at = None;
+        return false;
+    };
+    let offset = list.offset();
+    let max = list.max_offset().height;
+    let at_end = if direction > 0. {
+        offset.y >= px(0.)
+    } else {
+        offset.y <= -max
+    };
+    if at_end {
+        *scrolled_at = None;
+        return false;
+    }
+
+    let now = Instant::now();
+    // Capped, so a long gap between frames doesn't jump. The first frame only
+    // starts the clock.
+    let elapsed = scrolled_at.map_or(0., |at| (now - at).as_secs_f32().min(0.05));
+    let speed = DRAG_SCROLL_SPEED * (depth / (DRAG_SCROLL_EDGE * 2.)).min(1.);
+    let target = clamp_px(offset.y + px(direction * speed * elapsed), -max, px(0.));
+    *scrolled_at = Some(now);
+    list.set_offset(point(offset.x, target));
+    true
 }
 
 /// Window-level listeners for a selection box drag. Unlike an element's
@@ -245,6 +302,8 @@ struct Drag {
     pointer: Point<Pixels>,
     /// The row's height, for keeping its copy above the list's bottom.
     height: Pixels,
+    /// When the list last scrolled for the drag, to scroll by the time since.
+    scrolled_at: Option<Instant>,
 }
 
 struct TodoApp {
@@ -340,6 +399,10 @@ impl TodoApp {
             cx.subscribe_in(&editor, window, |this, _, _: &Submit, window, cx| {
                 this.enter_mode(Mode::Normal, window, cx);
             }),
+            cx.subscribe(&new_task_input, |this, _, _: &Edited, cx| {
+                this.scroll_to_input(cx)
+            }),
+            cx.subscribe(&editor, |this, _, _: &Edited, cx| this.scroll_to_input(cx)),
             cx.on_focus(&new_task_focus, window, |this, _, cx| {
                 this.mode = Mode::New;
                 cx.notify();
@@ -365,7 +428,7 @@ impl TodoApp {
             new_task_input,
             command_input,
             editor,
-            tasks: Vec::new(),
+            tasks: sample_tasks(),
             mode: Mode::Normal,
             filter: Filter::All,
             cursor: 0,
@@ -553,18 +616,30 @@ impl TodoApp {
     }
 
     /// The selection box, kept inside the main band: the full-width band
-    /// around the list. The list fills the band's height.
-    fn box_select_bounds(&self, select: &BoxSelect, window: &Window) -> Bounds<Pixels> {
+    /// around the list. The list fills the band's height. Its start moves with
+    /// the list as it scrolls, so with `visible_only` false it can reach past
+    /// the band's top or bottom, to rows scrolled out of view.
+    fn box_select_bounds(
+        &self,
+        select: &BoxSelect,
+        visible_only: bool,
+        window: &Window,
+    ) -> Bounds<Pixels> {
         let list = self.list_scroll.bounds();
         let (left, right) = (SIDEBAR_WIDTH, window.viewport_size().width);
         let (top, bottom) = (list.top(), list.bottom());
-        let clamp = |point: Point<Pixels>| {
+        let clamp = |point: Point<Pixels>, clamp_y: bool| {
             Point::new(
                 clamp_px(point.x, left, right),
-                clamp_px(point.y, top, bottom),
+                if clamp_y {
+                    clamp_px(point.y, top, bottom)
+                } else {
+                    point.y
+                },
             )
         };
-        let (a, b) = (clamp(select.start), clamp(select.current));
+        let start = select.start(self.list_scroll.offset().y);
+        let (a, b) = (clamp(start, visible_only), clamp(select.current, true));
         Bounds::from_corners(
             Point::new(
                 if a.x < b.x { a.x } else { b.x },
@@ -587,8 +662,10 @@ impl TodoApp {
         if self.mode == Mode::Normal && self.drag.is_none() && in_list_band && !on_row {
             self.box_select = Some(BoxSelect {
                 start: position,
+                start_scroll: self.list_scroll.offset().y,
                 current: position,
                 active: false,
+                scrolled_at: None,
             });
         }
     }
@@ -612,8 +689,8 @@ impl TodoApp {
             }
             select.active = true;
         }
-        let downward = select.current.y >= select.start.y;
-        let bounds = self.box_select_bounds(self.box_select.as_ref().unwrap(), window);
+        let downward = select.current.y >= select.start(self.list_scroll.offset().y).y;
+        let bounds = self.box_select_bounds(self.box_select.as_ref().unwrap(), false, window);
         let touched: Vec<usize> = self
             .row_bounds()
             .iter()
@@ -677,46 +754,110 @@ impl TodoApp {
         cx.notify();
     }
 
-    /// Moves the dragged task into `task`'s place once the pointer is past the
-    /// middle of `task`'s row. Waiting for the middle keeps rows of different
-    /// heights from swapping back and forth under the pointer.
-    fn drag_over(
-        &mut self,
-        task: usize,
-        event: &DragMoveEvent<DraggedTask>,
-        cx: &mut Context<Self>,
-    ) {
+    fn drag_moved(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
-        // Every row gets each move event, so this runs a few times per move.
-        drag.pointer = event.event.position;
+        drag.pointer = pointer;
+        self.reorder_drag(pointer);
         cx.notify();
-        let dragged = drag.task;
-        let pointer = event.event.position;
-        if task == dragged || !event.bounds.contains(&pointer) {
-            return;
-        }
-        let visible = self.visible();
-        let (Some(from), Some(to)) = (
-            visible.iter().position(|&i| i == dragged),
-            visible.iter().position(|&i| i == task),
-        ) else {
+    }
+
+    /// Moves the dragged task into the place of the row under the pointer,
+    /// once the pointer is past that row's middle. Waiting for the middle keeps
+    /// rows of different heights from swapping back and forth under it.
+    ///
+    /// Above or below the rows on screen, the pointer counts as over the
+    /// nearest one, so a task dragged past the list's edge follows the rows
+    /// scrolling in.
+    fn reorder_drag(&mut self, pointer: Point<Pixels>) {
+        let Some(dragged) = self.drag.as_ref().map(|drag| drag.task) else {
             return;
         };
-        let middle = event.bounds.center().y;
-        if (to > from && pointer.y < middle) || (to < from && pointer.y > middle) {
+        let rows = self.row_bounds();
+        let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+            return;
+        };
+        let list = self.list_scroll.bounds();
+        let top = if first.top() > list.top() {
+            first.top()
+        } else {
+            list.top()
+        };
+        let bottom = if last.bottom() < list.bottom() {
+            last.bottom()
+        } else {
+            list.bottom()
+        };
+        let y = clamp_px(pointer.y, top, bottom - px(1.));
+
+        let visible = self.visible();
+        let Some(from) = visible.iter().position(|&i| i == dragged) else {
+            return;
+        };
+        let Some(to) = rows
+            .iter()
+            .position(|row| y >= row.top() && y < row.bottom())
+        else {
+            return;
+        };
+        let middle = rows[to].center().y;
+        if to == from || (to > from && y < middle) || (to < from && y > middle) {
             return;
         }
         // Removing first shifts the tasks after `dragged`, so inserting at
         // `task` lands after it when moving down and before it when moving up.
+        let task = visible[to];
         let moved = self.tasks.remove(dragged);
         self.tasks.insert(task, moved);
         if let Some(drag) = self.drag.as_mut() {
             drag.task = task;
         }
         self.cursor = to;
-        cx.notify();
+    }
+
+    /// Scrolls the list while a dragged task is held at its top or bottom,
+    /// keeping the task under the pointer as rows scroll in.
+    fn scroll_for_drag(&mut self, window: &mut Window) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        if scroll_list_at_edge(&self.list_scroll, drag.pointer.y, &mut drag.scrolled_at) {
+            let pointer = drag.pointer;
+            self.reorder_drag(pointer);
+            window.request_animation_frame();
+        }
+    }
+
+    /// Scrolls the list while a selection box is held at its top or bottom,
+    /// growing the selection as rows scroll in.
+    fn scroll_for_box_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(select) = self.box_select.as_mut().filter(|select| select.active) else {
+            return;
+        };
+        if scroll_list_at_edge(&self.list_scroll, select.current.y, &mut select.scrolled_at) {
+            // Not while rendering: it can change the mode. With the pointer
+            // as it is then: mouse moves may have come in since.
+            cx.on_next_frame(window, |this, window, cx| {
+                if let Some(pointer) = this.box_select.as_ref().map(|select| select.current) {
+                    this.update_box_select(pointer, window, cx)
+                }
+            });
+            window.request_animation_frame();
+        }
+    }
+
+    /// Brings the row being typed in (Edit or New mode) into view.
+    fn scroll_to_input(&mut self, cx: &mut Context<Self>) {
+        let position = match self.mode {
+            Mode::Edit => self.visible().iter().position(|&i| i == self.editing),
+            Mode::New => Some(self.new_task_index.min(self.visible().len())),
+            _ => None,
+        };
+        if let Some(position) = position {
+            self.list_scroll.scroll_to_item(position);
+            cx.notify();
+        }
     }
 
     /// Keeps the cursor on the same task if the new filter shows it, otherwise
@@ -909,6 +1050,8 @@ impl Render for TodoApp {
         if !cx.has_active_drag() {
             self.drag = None;
         }
+        self.scroll_for_drag(window);
+        self.scroll_for_box_select(window, cx);
         let line_height = window.line_height();
         let visible = self.visible();
         let selection = self.selection();
@@ -957,7 +1100,7 @@ impl Render for TodoApp {
             .as_ref()
             .filter(|select| select.active)
             .map(|select| {
-                let bounds = self.box_select_bounds(select, window);
+                let bounds = self.box_select_bounds(select, true, window);
                 // The root sits at the window's origin, so window coordinates work.
                 div()
                     .absolute()
@@ -1113,12 +1256,12 @@ impl Render for TodoApp {
                             grab_offset,
                             pointer: window.mouse_position(),
                             height,
+                            scrolled_at: None,
                         };
                         this.update(cx, |this, cx| this.start_drag(drag, window, cx));
                         cx.new(|_| NoDragPreview)
                     })
                 })
-                .on_drag_move(cx.listener(move |this, event, _, cx| this.drag_over(i, event, cx)))
                 // The dragged task's own row stays as a faded placeholder.
                 .when(self.drag.as_ref().is_some_and(|drag| drag.task == i), |d| {
                     d.opacity(0.4)
@@ -1334,6 +1477,12 @@ impl Render for TodoApp {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             // Dropping anywhere ends a drag; the task has already moved.
+            // Heard wherever the pointer is, even outside the list.
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedTask>, _, cx| {
+                    this.drag_moved(event.event.position, cx)
+                }),
+            )
             .on_drop(cx.listener(|this, _: &DraggedTask, _, cx| {
                 this.drag = None;
                 cx.notify();
@@ -1421,4 +1570,47 @@ fn main() {
 /// header and footer use.
 fn in_column<E: Styled>(row: E) -> E {
     row.w_full().max_w(CONTENT_MAX_WIDTH)
+}
+
+fn sample_tasks() -> Vec<Task> {
+    const TEXTS: [&str; 30] = [
+        "Lorem ipsum dolor sit amet",
+        "Consectetur adipiscing elit",
+        "Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua",
+        "Ut enim ad minim veniam",
+        "Quis nostrud exercitation ullamco laboris",
+        "Nisi ut aliquip ex ea commodo consequat",
+        "Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur",
+        "Excepteur sint occaecat cupidatat non proident",
+        "Sunt in culpa qui officia deserunt mollit anim id est laborum",
+        "Curabitur pretium tincidunt lacus",
+        "Nulla gravida orci a odio",
+        "Nullam varius, turpis et commodo pharetra, est eros bibendum elit, nec luctus magna felis sollicitudin mauris",
+        "Integer in mauris eu nibh euismod gravida",
+        "Duis ac tellus et risus vulputate vehicula",
+        "Donec lobortis risus a elit",
+        "Etiam tempor",
+        "Ut ullamcorper, ligula eu tempor congue, eros est euismod turpis",
+        "Id tincidunt sapien risus a quam",
+        "Maecenas fermentum consequat mi",
+        "Donec fermentum, pellentesque malesuada nulla a mi",
+        "Duis sapien sem, aliquet nec, commodo eget, consequat quis, neque",
+        "Aliquam faucibus, elit ut dictum aliquet",
+        "Felis nisl adipiscing sapien, sed malesuada diam lacus eget erat",
+        "Cras mollis scelerisque nunc",
+        "Nullam arcu",
+        "Aliquam consequat",
+        "Curabitur augue lorem, dapibus quis, laoreet et, pretium ac, nisi",
+        "Aenean magna nisl, mollis quis, molestie eu, feugiat in, orci",
+        "In hac habitasse platea dictumst",
+        "Fusce convallis, mauris imperdiet gravida bibendum",
+    ];
+    TEXTS
+        .iter()
+        .enumerate()
+        .map(|(i, text)| Task {
+            done: i % 3 == 2,
+            ..Task::new(*text)
+        })
+        .collect()
 }

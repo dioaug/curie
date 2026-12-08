@@ -110,6 +110,9 @@ fn next_word_end(text: &str, offset: usize) -> usize {
 /// Emitted when the user presses Enter, carrying the current text.
 pub struct Submit(pub SharedString);
 
+/// Emitted when the user changes the text (not when `set_text` or `clear` do).
+pub struct Edited;
+
 /// What a mouse drag extends the selection by, set by the click that started it.
 enum SelectMode {
     /// Single click: by character.
@@ -141,6 +144,7 @@ pub struct TextInput {
 }
 
 impl EventEmitter<Submit> for TextInput {}
+impl EventEmitter<Edited> for TextInput {}
 
 impl TextInput {
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
@@ -578,6 +582,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
         self.marked_range.take();
         self.restart_blink(cx);
+        cx.emit(Edited);
         cx.notify();
     }
 
@@ -610,6 +615,7 @@ impl EntityInputHandler for TextInput {
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
 
         self.restart_blink(cx);
+        cx.emit(Edited);
         cx.notify();
     }
 

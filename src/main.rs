@@ -12,7 +12,9 @@ use components::dropdown_menu::{DropdownMenu, dropdown_menu_divider};
 use components::icon_button::IconButton;
 use components::key_hint::key_hint;
 use components::scroll_area::{EDGE_FADE, ScrollArea, ScrollbarVisibility};
-use components::task_item::{drag_preview, new_task_item, task_item, task_text};
+use components::task_item::{
+    drag_preview, group_drag_preview, new_task_item, task_item, task_text,
+};
 use components::text_input::{self, Edited, Submit, TextInput};
 use gpui::{
     AnyElement, App, Application, AssetSource, Bounds, ClickEvent, Context, Corner, DispatchPhase,
@@ -349,6 +351,26 @@ struct Drag {
     height: Pixels,
     /// When the list last scrolled for the drag, to scroll by the time since.
     scrolled_at: Option<Instant>,
+    /// Set when the whole Visual selection is dragged. Then
+    /// `grab_offset` and `height` are the whole selection's.
+    group: Option<GroupDrag>,
+}
+
+/// Where a dragged selection's rows are, kept by hand: the list's layout lags
+/// a frame behind the moves, and more than one pointer move can come in a
+/// frame.
+struct GroupDrag {
+    /// Each listed task's row height, in list order, moved along with them.
+    heights: Vec<Pixels>,
+    /// The first row's top, in the list's unscrolled layout. Rows touch, so
+    /// the rest follow from the heights.
+    rows_top: Pixels,
+}
+
+impl GroupDrag {
+    fn row_top(&self, position: usize, scroll: Pixels) -> Pixels {
+        self.rows_top + scroll + self.heights[..position].iter().fold(px(0.), |a, &b| a + b)
+    }
 }
 
 struct TodoApp {
@@ -827,14 +849,68 @@ impl TodoApp {
         self.update_box_select(event.position, window, cx);
     }
 
-    fn start_drag(&mut self, drag: Drag, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode != Mode::Normal {
-            self.enter_mode(Mode::Normal, window, cx);
-        }
+    /// The listed task whose row is at `point`, on screen.
+    fn row_at(&self, point: Point<Pixels>) -> Option<usize> {
+        self.row_bounds()
+            .iter()
+            .position(|row| row.contains(&point))
+    }
+
+    /// Whether a press at `point` is on the Visual selection, which it may
+    /// then drag.
+    fn grabs_selection(&self, point: Point<Pixels>) -> bool {
+        self.mode == Mode::Visual
+            && self
+                .row_at(point)
+                .is_some_and(|position| self.selection().contains(&position))
+    }
+
+    /// Starts dragging task `task`, grabbed `grab_offset` into its row; or,
+    /// if it's in the Visual selection, the whole selection.
+    fn start_drag(
+        &mut self,
+        task: usize,
+        grab_offset: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.unpin();
-        let task = drag.task;
+        let visible = self.visible();
+        let Some(position) = visible.iter().position(|&i| i == task) else {
+            return;
+        };
+        let heights: Vec<Pixels> = (0..visible.len())
+            .filter_map(|p| self.list_scroll.bounds_for_item(p))
+            .map(|row| row.size.height)
+            .collect();
+        let rows_top = self.list_scroll.bounds_for_item(0).map(|row| row.top());
+        let selection = self.selection();
+        let group = self.mode == Mode::Visual
+            && selection.contains(&position)
+            && heights.len() == visible.len();
+        let mut drag = Drag {
+            task,
+            grab_offset,
+            pointer: window.mouse_position(),
+            height: heights
+                .get(position)
+                .copied()
+                .unwrap_or(window.line_height()),
+            scrolled_at: None,
+            group: None,
+        };
+        if let (true, Some(rows_top)) = (group, rows_top) {
+            let sum = |rows: &[Pixels]| rows.iter().fold(px(0.), |a, &b| a + b);
+            drag.grab_offset.y += sum(&heights[selection.start..position]);
+            drag.height = sum(&heights[selection.clone()]);
+            drag.group = Some(GroupDrag { heights, rows_top });
+        } else {
+            if self.mode != Mode::Normal {
+                self.enter_mode(Mode::Normal, window, cx);
+            }
+            self.move_cursor_to_task(task);
+        }
         self.drag = Some(drag);
-        self.move_cursor_to_task(task);
         self.show_cursor = false;
         cx.notify();
     }
@@ -856,6 +932,10 @@ impl TodoApp {
     /// nearest one, so a task dragged past the list's edge follows the rows
     /// scrolling in.
     fn reorder_drag(&mut self, pointer: Point<Pixels>) {
+        if self.drag.as_ref().is_some_and(|drag| drag.group.is_some()) {
+            self.reorder_group_drag(pointer);
+            return;
+        }
         let Some(dragged) = self.drag.as_ref().map(|drag| drag.task) else {
             return;
         };
@@ -899,6 +979,86 @@ impl TodoApp {
             drag.task = task;
         }
         self.cursor = to;
+    }
+
+    /// Moves a dragged selection past the row above or below it, once its copy
+    /// (kept inside the rows on screen, as drawn) covers that row's middle.
+    /// Measuring from the selection's edges keeps a tall neighbour from
+    /// swapping back right away.
+    fn reorder_group_drag(&mut self, pointer: Point<Pixels>) {
+        let scroll = scroll_y(&self.list_scroll);
+        let list = self.list_scroll.bounds();
+        loop {
+            let Some(drag) = self.drag.as_ref() else {
+                return;
+            };
+            let Some(group) = drag.group.as_ref() else {
+                return;
+            };
+            let len = group.heights.len();
+            let rows_top = group.row_top(0, scroll);
+            let rows_bottom = group.row_top(len, scroll);
+            let mut top = pointer.y - drag.grab_offset.y;
+            if top + drag.height > rows_bottom.min(list.bottom()) {
+                top = rows_bottom.min(list.bottom()) - drag.height;
+            }
+            if top < rows_top.max(list.top()) {
+                top = rows_top.max(list.top());
+            }
+            let middle =
+                |position: usize| group.row_top(position, scroll) + group.heights[position] / 2.;
+            let selection = self.selection();
+            let down = if selection.end < len && top + drag.height > middle(selection.end) {
+                true
+            } else if selection.start > 0 && top < middle(selection.start - 1) {
+                false
+            } else {
+                return;
+            };
+            self.shift_selection(down);
+        }
+    }
+
+    /// Moves the selection one row down (or up) the list, past the task next
+    /// to it; with a filter on, hidden tasks between them stay where they are.
+    fn shift_selection(&mut self, down: bool) {
+        let visible = self.visible();
+        let selection = self.selection();
+        let rows = if down {
+            selection.start..selection.end + 1
+        } else {
+            selection.start - 1..selection.end
+        };
+        // Swaps the neighbour past each selected task in turn.
+        let slots = &visible[rows.clone()];
+        if down {
+            for pair in slots.windows(2).rev() {
+                self.tasks.swap(pair[0], pair[1]);
+            }
+        } else {
+            for pair in slots.windows(2) {
+                self.tasks.swap(pair[0], pair[1]);
+            }
+        }
+        if let Some(group) = self.drag.as_mut().and_then(|drag| drag.group.as_mut()) {
+            if down {
+                group.heights[rows].rotate_right(1);
+            } else {
+                group.heights[rows].rotate_left(1);
+            }
+        }
+        let step = |position: &mut usize| {
+            if down {
+                *position += 1;
+            } else {
+                *position -= 1;
+            }
+        };
+        step(&mut self.cursor);
+        // Outside Visual mode it's left over, and may be at either end.
+        if self.in_visual_selection() {
+            step(&mut self.visual_anchor);
+        }
     }
 
     /// Scrolls the list while a dragged task is held at its top or bottom,
@@ -1005,22 +1165,26 @@ impl TodoApp {
             return;
         }
 
-        // Moves the cursor's task past its neighbour in the list; with a
-        // filter on, any hidden tasks between them stay where they are.
-        if self.mode == Mode::Normal && only_ctrl && matches!(key, "j" | "k") {
-            let visible = self.visible();
-            let target = if key == "j" {
-                Some(self.cursor + 1)
+        // Moves the selection (in Normal mode, the cursor's task) past its
+        // neighbour in the list.
+        if matches!(self.mode, Mode::Normal | Mode::Visual) && only_ctrl && matches!(key, "j" | "k")
+        {
+            let down = key == "j";
+            let selection = self.selection();
+            let neighbour = if down {
+                Some(selection.end).filter(|&n| n < self.visible().len())
             } else {
-                self.cursor.checked_sub(1)
+                selection.start.checked_sub(1)
             };
-            if let (Some(&from), Some((target, &to))) = (
-                visible.get(self.cursor),
-                target.and_then(|t| visible.get(t).map(|task| (t, task))),
-            ) {
-                self.tasks.swap(from, to);
-                self.reveal_swapped_row(self.cursor, target);
-                self.cursor = target;
+            if let Some(neighbour) = neighbour {
+                // The row leading the way swaps with the neighbour.
+                let leading = if down {
+                    selection.end - 1
+                } else {
+                    selection.start
+                };
+                self.reveal_swapped_row(leading, neighbour);
+                self.shift_selection(down);
             }
             self.moved_at = Some(Instant::now());
             self.show_cursor = true;
@@ -1289,8 +1453,16 @@ impl Render for TodoApp {
             }
             // In the rows' column, which is narrower than the list.
             let column = self.list_scroll.bounds_for_item(0).unwrap_or(list_bounds);
+            let preview = if drag.group.is_some() {
+                group_drag_preview(
+                    selection.clone().map(|p| &self.tasks[visible[p]]),
+                    line_height,
+                )
+            } else {
+                drag_preview(&self.tasks[drag.task], line_height)
+            };
             // The root sits at the window's origin, so window coordinates work.
-            drag_preview(&self.tasks[drag.task], line_height)
+            preview
                 .absolute()
                 .left(column.left())
                 .top(top)
@@ -1426,26 +1598,22 @@ impl Render for TodoApp {
                 // Not the row being edited: dragging there selects text.
                 .when(!editing, |d| {
                     let this = cx.entity();
-                    let height = self
-                        .list_scroll
-                        .bounds_for_item(position)
-                        .map_or(line_height, |row| row.size.height);
                     d.on_drag(DraggedTask, move |_, grab_offset, window, cx| {
-                        let drag = Drag {
-                            task: i,
-                            grab_offset,
-                            pointer: window.mouse_position(),
-                            height,
-                            scrolled_at: None,
-                        };
-                        this.update(cx, |this, cx| this.start_drag(drag, window, cx));
+                        this.update(cx, |this, cx| this.start_drag(i, grab_offset, window, cx));
                         cx.new(|_| NoDragPreview)
                     })
                 })
-                // The dragged task's own row stays as a faded placeholder.
-                .when(self.drag.as_ref().is_some_and(|drag| drag.task == i), |d| {
-                    d.opacity(0.4)
-                })
+                // The dragged rows stay as faded placeholders.
+                .when(
+                    self.drag.as_ref().is_some_and(|drag| {
+                        if drag.group.is_some() {
+                            selected
+                        } else {
+                            drag.task == i
+                        }
+                    }),
+                    |d| d.opacity(0.4),
+                )
                 .border_color(border)
                 .when(selected, |d| {
                     if self.mode == Mode::Command || muted {
@@ -1474,6 +1642,11 @@ impl Render for TodoApp {
                     // Clicks inside the editor's row are for the editor.
                     if this.mode == Mode::Edit && i == this.editing {
                         return;
+                    }
+                    // A press on the selection keeps it, in case it's
+                    // dragged; a click leaves it, as a click elsewhere does.
+                    if this.mode == Mode::Visual {
+                        this.enter_mode(Mode::Normal, window, cx);
                     }
                     if this.mode.is_typing() {
                         this.enter_mode(Mode::Normal, window, cx);
@@ -1668,12 +1841,17 @@ impl Render for TodoApp {
                 cx.notify();
             }))
             // Any click, on a task or not, hides the cursor's outline and
-            // leaves Visual and Switch mode.
+            // leaves Visual and Switch mode; except a press on the selection,
+            // which may drag it.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     this.show_cursor = false;
                     this.task_menu = None;
+                    if this.grabs_selection(event.position) {
+                        cx.notify();
+                        return;
+                    }
                     if matches!(this.mode, Mode::Visual | Mode::Switch) {
                         this.enter_mode(Mode::Normal, window, cx);
                     }

@@ -65,3 +65,31 @@ pub fn drag_preview(task: &Task, line_height: Pixels) -> Div {
     .bg(rgb(surface::RAISED1))
     .shadow_lg()
 }
+
+/// The copy of a dragged selection: its rows as one block.
+pub fn group_drag_preview<'a>(tasks: impl Iterator<Item = &'a Task>, line_height: Pixels) -> Div {
+    div()
+        .relative()
+        .rounded_lg()
+        .bg(rgb(surface::RAISED1))
+        .shadow_lg()
+        .children(tasks.map(|task| {
+            task_item(
+                checkbox(task.done, false, line_height),
+                task_text(task.text.clone(), task.done),
+            )
+        }))
+        // Over the rows' own (transparent) borders rather than around them,
+        // so the block is as tall as the rows it stands for.
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .rounded_lg()
+                .border_2()
+                .border_color(rgb(ACCENT)),
+        )
+}

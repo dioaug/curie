@@ -9,7 +9,7 @@ use gpui::{
     RenderOnce, Styled, Window, div, px, rgb,
 };
 
-use crate::colors::surface;
+use crate::theme::colors::surface;
 
 #[derive(IntoElement)]
 pub struct DropdownMenu {

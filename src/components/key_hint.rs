@@ -1,6 +1,6 @@
 use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
 
-use crate::colors::surface;
+use crate::theme::colors::{surface, text};
 
 pub fn key_hint(key: &'static str) -> impl IntoElement {
     div()
@@ -16,7 +16,7 @@ pub fn key_hint(key: &'static str) -> impl IntoElement {
         .font_weight(FontWeight::BOLD)
         .border_color(rgb(surface::BORDER))
         .bg(rgb(surface::RAISED1))
-        .text_color(rgb(0xe6e6e6))
+        .text_color(rgb(text::PRIMARY))
         .text_xs()
         .child(key)
 }

@@ -6,7 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 
-use crate::colors::{ACCENT, DANGER, surface};
+use crate::theme::colors::{ACCENT, DANGER, surface, text};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -155,14 +155,14 @@ impl ButtonVariant {
                 hover: rgb(surface::RAISED2),
                 pressed: rgb(surface::BORDER),
                 border: transparent,
-                text: rgb(0xe6e6e6),
+                text: rgb(text::PRIMARY),
             },
             Fill::Outline => Colors {
                 background: transparent,
                 hover: rgb(surface::RAISED1),
                 pressed: rgba(surface::BORDER_MUTED << 8 | 0x99), // 60% opacity
                 border: rgb(surface::RAISED1),
-                text: rgb(0xe6e6e6),
+                text: rgb(text::PRIMARY),
             },
             Fill::Ghost => Colors {
                 background: transparent,
@@ -171,7 +171,7 @@ impl ButtonVariant {
                 hover: rgba(0xffffff19),   // RAISED1 when over BASE
                 pressed: rgba(0xffffff0f), // 6% opacity
                 border: transparent,
-                text: rgb(0xe6e6e6),
+                text: rgb(text::PRIMARY),
             },
         }
     }

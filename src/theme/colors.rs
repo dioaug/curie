@@ -12,6 +12,13 @@ pub mod surface {
     pub const BORDER_STRONG: u32 = 0x8a8a8a;
 }
 
+pub mod text {
+    pub const STRONG: u32 = 0xffffff;
+    pub const PRIMARY: u32 = 0xe6e6e6;
+    pub const SECONDARY: u32 = 0x9a9a9a;
+    pub const MUTED: u32 = 0x7a7a7a;
+}
+
 pub const NORMAL_MODE: u32 = surface::RAISED1;
 pub const EDIT_MODE: u32 = ACCENT;
 pub const VISUAL_MODE: u32 = 0xc678dd;

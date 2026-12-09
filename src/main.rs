@@ -1,12 +1,11 @@
-mod colors;
 mod components;
+mod theme;
 mod views;
 
 use std::borrow::Cow;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use colors::{ACCENT, selection, surface};
 use components::button::{Button, ButtonCommon, ButtonSize, ButtonVariant};
 use components::checkbox::{CHECK_DURATION, checkbox};
 use components::dropdown_menu::DropdownMenu;
@@ -22,6 +21,7 @@ use gpui::{
     Subscription, Task as GpuiTask, TitlebarOptions, Window, WindowBounds, WindowOptions, anchored,
     canvas, deferred, div, point, prelude::*, px, relative, rgb, rgba, size, transparent_black,
 };
+use theme::colors::{self, ACCENT, selection, surface, text};
 use views::app_wrapper::app_wrapper;
 use views::main_content::{
     ROOT_PADDING, main_content, main_content_footer, main_content_header, main_content_wrapper,
@@ -99,7 +99,7 @@ impl Mode {
 
     fn text_color(self) -> u32 {
         match self {
-            Mode::Normal | Mode::Command => 0xe6e6e6,
+            Mode::Normal | Mode::Command => text::PRIMARY,
             _ => surface::BASE,
         }
     }
@@ -239,7 +239,10 @@ fn reveal_row(list: &ScrollHandle, row: Bounds<Pixels>) {
         .y
         .min(view.bottom() - EDGE_FADE - row.bottom())
         .max(view.top() + EDGE_FADE - row.top());
-    list.set_offset(point(offset.x, clamp_px(y, -list.max_offset().height, px(0.))));
+    list.set_offset(point(
+        offset.x,
+        clamp_px(y, -list.max_offset().height, px(0.)),
+    ));
 }
 
 /// Where the list's row `from` lands once swapped with its neighbour `to`,
@@ -1100,6 +1103,7 @@ impl TodoApp {
                     .px_3()
                     .py_1()
                     .text_xs()
+                    .text_color(rgb(text::SECONDARY))
                     .font_weight(FontWeight::BOLD)
                     .child(format!("{} selected", self.selection().len())),
             )
@@ -1494,9 +1498,9 @@ impl Render for TodoApp {
                             .cursor_pointer()
                             .when(active, |d| d.bg(rgb(surface::RAISED1)))
                             .text_color(if active || hovered {
-                                rgb(0xffffff)
+                                rgb(text::STRONG)
                             } else {
-                                rgb(0x9a9a9a)
+                                rgb(text::SECONDARY)
                             })
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                 if *hovered {
@@ -1524,7 +1528,7 @@ impl Render for TodoApp {
             .py_1()
             .border_2()
             .border_color(transparent_black())
-            .text_color(rgb(0x7a7a7a))
+            .text_color(rgb(text::MUTED))
             .map(|d| {
                 if self.tasks.is_empty() {
                     d.child("No tasks yet. Press")

@@ -1,7 +1,7 @@
 use gpui::{Div, InteractiveElement, ParentElement, Pixels, Styled, div, px, rgb};
 
 use super::main_content::ROOT_PADDING;
-use crate::colors::surface;
+use crate::theme::colors::{surface, text};
 
 pub const SIDEBAR_WIDTH: Pixels = px(280.);
 
@@ -16,7 +16,7 @@ pub fn sidebar() -> Div {
         .gap_1()
         .bg(rgb(surface::SIDEBAR))
         .text_sm()
-        .text_color(rgb(0x9a9a9a))
+        .text_color(rgb(text::SECONDARY))
         .children(["Item1", "Item2", "Item3", "Item4"].map(|label| {
             div()
                 .id(label)

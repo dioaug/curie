@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::CHECK_ICON;
-use crate::colors::{self, ACCENT, surface};
+use crate::theme::colors::{self, ACCENT, surface};
 
 /// How long the checkmark takes to draw itself.
 const DRAW_DURATION: Duration = Duration::from_millis(250);

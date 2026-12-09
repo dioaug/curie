@@ -5,7 +5,7 @@ use gpui::{
 
 use super::checkbox::{checkbox, pending_checkbox};
 use crate::Task;
-use crate::colors::{ACCENT, surface};
+use crate::theme::colors::{ACCENT, surface, text};
 
 /// The row every task is drawn with: a checkbox, then the body, which takes
 /// the rest of the width. Callers add ids, events, colors and any trailing
@@ -39,7 +39,7 @@ pub fn task_item(checkbox: impl IntoElement, body: impl IntoElement) -> Div {
 pub fn task_text(text: impl Into<SharedString>, done: bool) -> Div {
     div()
         .child(text.into())
-        .when(done, |d| d.line_through().text_color(rgb(0x7a7a7a)))
+        .when(done, |d| d.line_through().text_color(rgb(text::MUTED)))
 }
 
 /// The row of the task being added, shown where it will be inserted.
@@ -47,7 +47,9 @@ pub fn new_task_item(input: impl IntoElement, line_height: Pixels) -> Div {
     task_item(
         pending_checkbox(line_height),
         // 55% opacity.
-        div().text_color(rgba(0xe6e6e68c)).child(input),
+        div()
+            .text_color(rgba(text::PRIMARY << 8 | 0x8c))
+            .child(input),
     )
     // Keep focus in the input when clicking elsewhere on the row.
     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())

@@ -1,6 +1,6 @@
 use gpui::{Div, Styled, div, rgb};
 
-use crate::colors::surface;
+use crate::theme::colors::{surface, text};
 
 const FONT_FAMILY: &str = "Roboto";
 
@@ -13,5 +13,5 @@ pub fn app_wrapper() -> Div {
         .flex()
         .bg(rgb(surface::BASE))
         .font_family(FONT_FAMILY)
-        .text_color(rgb(0xe6e6e6))
+        .text_color(rgb(text::PRIMARY))
 }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use components::button::{Button, ButtonCommon, ButtonSize, ButtonVariant};
 use components::checkbox::{CHECK_DURATION, checkbox};
-use components::dropdown_menu::DropdownMenu;
+use components::dropdown_menu::{DropdownMenu, dropdown_menu_divider};
 use components::icon_button::IconButton;
 use components::key_hint::key_hint;
 use components::scroll_area::{EDGE_FADE, ScrollArea, ScrollbarVisibility};
@@ -1076,6 +1076,7 @@ impl TodoApp {
                         cx.notify();
                     })),
             )
+            .child(dropdown_menu_divider())
             .child(
                 Button::new("delete", "Delete")
                     .variant(ButtonVariant::Danger)
@@ -1109,6 +1110,7 @@ impl TodoApp {
             )
             .child(self.mark_selection_button(true, cx))
             .child(self.mark_selection_button(false, cx))
+            .child(dropdown_menu_divider())
             .child(
                 Button::new("delete", "Delete")
                     .variant(ButtonVariant::Danger)
@@ -1126,9 +1128,9 @@ impl TodoApp {
 
     fn mark_selection_button(&self, done: bool, cx: &mut Context<Self>) -> Button {
         let (id, label) = if done {
-            ("mark-done", "Mark as done")
+            ("mark-done", "Mark as Done")
         } else {
-            ("mark-in-progress", "Mark as in progress")
+            ("mark-in-progress", "Mark as In Progress")
         };
         Button::new(id, label)
             .ghost(true)

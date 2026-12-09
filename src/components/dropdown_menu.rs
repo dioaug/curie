@@ -5,11 +5,13 @@
 #![allow(dead_code, reason = "reusable component")]
 
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
     RenderOnce, Styled, Window, div, px, rgb,
 };
 
 use crate::theme::colors::surface;
+
+const PADDING: gpui::Pixels = px(4.);
 
 #[derive(IntoElement)]
 pub struct DropdownMenu {
@@ -45,7 +47,7 @@ impl RenderOnce for DropdownMenu {
                 cx.stop_propagation();
             })
             .min_w(px(160.))
-            .p_1()
+            .p(PADDING)
             .flex()
             .flex_col()
             .rounded_lg()
@@ -55,4 +57,9 @@ impl RenderOnce for DropdownMenu {
             .shadow_lg()
             .children(self.children)
     }
+}
+
+/// A line between groups of a menu's items.
+pub fn dropdown_menu_divider() -> Div {
+    div().mx_3().my_1().h(px(2.)).bg(rgb(surface::BORDER))
 }

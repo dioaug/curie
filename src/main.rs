@@ -28,7 +28,7 @@ use views::app_wrapper::app_wrapper;
 use views::main_content::{
     ROOT_PADDING, main_content, main_content_footer, main_content_header, main_content_wrapper,
 };
-use views::sidebar::{SIDEBAR_ITEMS, SIDEBAR_WIDTH, sidebar};
+use views::sidebar::{SIDEBAR_ITEMS, sidebar, sidebar_width};
 
 const APP_TITLE: &str = "Curie";
 
@@ -399,6 +399,8 @@ struct TodoApp {
     /// The sidebar's open item, and the one Switch mode's keys act on.
     sidebar_selected: usize,
     sidebar_cursor: usize,
+    /// The sidebar shows only its items' icons.
+    sidebar_compact: bool,
     /// A task toggled by mouse stays listed even if the filter now hides it,
     /// until a double-click could no longer follow (or the next key press or
     /// click elsewhere), so the second click lands on the same task.
@@ -507,6 +509,7 @@ impl TodoApp {
             show_cursor: true,
             sidebar_selected: 0,
             sidebar_cursor: 0,
+            sidebar_compact: false,
             pinned: None,
             unpin_timer: None,
             editing: 0,
@@ -733,7 +736,8 @@ impl TodoApp {
         window: &Window,
     ) -> Bounds<Pixels> {
         let list = self.list_scroll.bounds();
-        let (left, right) = (SIDEBAR_WIDTH, window.viewport_size().width);
+        let left = sidebar_width(self.sidebar_compact);
+        let right = window.viewport_size().width;
         let (top, bottom) = (list.top(), list.bottom());
         let clamp = |point: Point<Pixels>, clamp_y: bool| {
             Point::new(
@@ -763,8 +767,9 @@ impl TodoApp {
         // Only from empty space next to or below the tasks: pressing on a
         // task toggles or drags it.
         let list = self.list_scroll.bounds();
-        let in_list_band =
-            position.x >= SIDEBAR_WIDTH && position.y >= list.top() && position.y <= list.bottom();
+        let in_list_band = position.x >= sidebar_width(self.sidebar_compact)
+            && position.y >= list.top()
+            && position.y <= list.bottom();
         let on_row = self.row_bounds().iter().any(|row| row.contains(&position));
         if self.mode == Mode::Normal && self.drag.is_none() && in_list_band && !on_row {
             self.box_select = Some(BoxSelect {
@@ -1876,6 +1881,7 @@ impl Render for TodoApp {
                 sidebar(
                     self.sidebar_selected,
                     (self.mode == Mode::Switch).then_some(self.sidebar_cursor),
+                    self.sidebar_compact,
                     move |i, window, cx| {
                         app.update(cx, |this, cx| this.select_sidebar_item(i, window, cx))
                     },

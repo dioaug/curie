@@ -10,7 +10,7 @@ use super::main_content::ROOT_PADDING;
 use crate::PLACEHOLDER_ICON;
 use crate::theme::colors::{ACCENT, DANGER, NEW_MODE, VISUAL_MODE, selection, surface, text};
 
-pub const SIDEBAR_WIDTH: Pixels = px(320.);
+const SIDEBAR_WIDTH: Pixels = px(320.);
 
 const ICON_BOX: Pixels = px(28.);
 const ICON_SIZE: Pixels = px(16.);
@@ -25,17 +25,29 @@ pub const SIDEBAR_ITEMS: [(&str, Option<u32>); 4] = [
     ("Item4", Some(DANGER)),
 ];
 
+/// The sidebar's width; `compact`, just wide enough for the icons.
+pub fn sidebar_width(compact: bool) -> Pixels {
+    if compact {
+        // A nav button's icon box, padding and border, and the sidebar's padding.
+        ICON_BOX + PADDING * 2. + px(2.) * 2. + ROOT_PADDING * 2.
+    } else {
+        SIDEBAR_WIDTH
+    }
+}
+
 /// `selected` is the open item. `cursor` is the item Switch mode's keys
-/// act on, while it has them. `on_select` gets the index of a clicked item.
+/// act on, while it has them. `compact` shows only the items' icons.
+/// `on_select` gets the index of a clicked item.
 pub fn sidebar(
     selected: usize,
     cursor: Option<usize>,
+    compact: bool,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
     let on_select = Rc::new(on_select);
     div()
         .flex_none()
-        .w(SIDEBAR_WIDTH)
+        .w(sidebar_width(compact))
         .h_full()
         .p(ROOT_PADDING)
         .flex()
@@ -53,6 +65,7 @@ pub fn sidebar(
                         .selected(i == selected)
                         .cursor(cursor == Some(i))
                         .focused(cursor.is_some())
+                        .compact(compact)
                         .on_click({
                             let on_select = on_select.clone();
                             move |_, window, cx| on_select(i, window, cx)
@@ -79,6 +92,7 @@ fn nav_button(
         selected: false,
         cursor: false,
         focused: false,
+        compact: false,
         on_click: None,
     }
 }
@@ -94,6 +108,7 @@ struct NavButton {
     selected: bool,
     cursor: bool,
     focused: bool,
+    compact: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -114,6 +129,12 @@ impl NavButton {
     /// task list's is behind the command input.
     fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
+        self
+    }
+
+    /// Only the icon, without the label.
+    fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
         self
     }
 
@@ -141,7 +162,13 @@ impl RenderOnce for NavButton {
             .items_center()
             .gap(px(12.))
             .p(PADDING)
-            .pr(px(16.))
+            .map(|d| {
+                if self.compact {
+                    d.justify_center()
+                } else {
+                    d.pr(px(16.))
+                }
+            })
             .rounded_xl()
             // Always there, so the selected border doesn't shift the layout.
             .border_2()
@@ -195,6 +222,6 @@ impl RenderOnce for NavButton {
                         d.child(svg().path(icon).size(ICON_SIZE).text_color(rgb(color)))
                     }),
             )
-            .child(self.label)
+            .when(!self.compact, |d| d.child(self.label))
     }
 }

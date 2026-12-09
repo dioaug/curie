@@ -35,7 +35,7 @@ const THUMB: u32 = 0xffffff40;
 const THUMB_ACTIVE: u32 = 0xffffff73;
 
 /// How far the edges fade, with `fade_edges`.
-const EDGE_FADE: Pixels = px(64.);
+pub const EDGE_FADE: Pixels = px(120.);
 
 /// The scrollbar shows while the pointer is anywhere over this group.
 const GROUP: &str = "scroll-area";

@@ -12,7 +12,7 @@ use components::checkbox::{CHECK_DURATION, checkbox};
 use components::dropdown_menu::DropdownMenu;
 use components::icon_button::IconButton;
 use components::key_hint::key_hint;
-use components::scroll_area::{ScrollArea, ScrollbarVisibility};
+use components::scroll_area::{EDGE_FADE, ScrollArea, ScrollbarVisibility};
 use components::task_item::{drag_preview, new_task_item, task_item, task_text};
 use components::text_input::{self, Edited, Submit, TextInput};
 use gpui::{
@@ -226,6 +226,32 @@ fn clamp_px(value: Pixels, low: Pixels, high: Pixels) -> Pixels {
     } else {
         value
     }
+}
+
+/// Scrolls the list the least it takes to keep `row` (in the list's
+/// unscrolled layout) clear of its faded edges, so there's room to see what
+/// comes next. Rows near the ends stop where the list stops scrolling.
+fn reveal_row(list: &ScrollHandle, row: Bounds<Pixels>) {
+    let view = list.bounds();
+    let offset = list.offset();
+    // The top wins for a row too tall to clear both.
+    let y = offset
+        .y
+        .min(view.bottom() - EDGE_FADE - row.bottom())
+        .max(view.top() + EDGE_FADE - row.top());
+    list.set_offset(point(offset.x, clamp_px(y, -list.max_offset().height, px(0.))));
+}
+
+/// Where the list's row `from` lands once swapped with its neighbour `to`,
+/// from their last layout: together they still span the same space.
+fn swapped_row(list: &ScrollHandle, from: usize, to: usize) -> Option<Bounds<Pixels>> {
+    let (row, other) = (list.bounds_for_item(from)?, list.bounds_for_item(to)?);
+    let top = if to > from {
+        other.bottom() - row.size.height
+    } else {
+        other.top()
+    };
+    Some(Bounds::new(point(row.origin.x, top), row.size))
 }
 
 /// For a drag held at `y`: if it's near or past the list's top or bottom,
@@ -573,7 +599,18 @@ impl TodoApp {
 
     fn move_cursor(&mut self, position: usize) {
         self.cursor = position.min(self.visible().len().saturating_sub(1));
-        self.list_scroll.scroll_to_item(self.cursor);
+        match self.list_scroll.bounds_for_item(self.cursor) {
+            Some(row) => reveal_row(&self.list_scroll, row),
+            None => self.list_scroll.scroll_to_item(self.cursor),
+        }
+    }
+
+    /// Scrolls to the row at `from` after it swaps places with `to`.
+    fn reveal_swapped_row(&self, from: usize, to: usize) {
+        match swapped_row(&self.list_scroll, from, to) {
+            Some(row) => reveal_row(&self.list_scroll, row),
+            None => self.list_scroll.scroll_to_item(to),
+        }
     }
 
     fn clamp_cursor(&mut self) {
@@ -903,7 +940,7 @@ impl TodoApp {
             } else {
                 index.saturating_sub(1)
             };
-            self.list_scroll.scroll_to_item(self.new_task_index);
+            self.reveal_swapped_row(index, self.new_task_index);
             self.moved_at = Some(Instant::now());
             cx.stop_propagation();
             cx.notify();
@@ -924,8 +961,8 @@ impl TodoApp {
                 target.and_then(|t| visible.get(t).map(|task| (t, task))),
             ) {
                 self.tasks.swap(from, to);
+                self.reveal_swapped_row(self.cursor, target);
                 self.cursor = target;
-                self.list_scroll.scroll_to_item(self.cursor);
             }
             self.moved_at = Some(Instant::now());
             self.show_cursor = true;

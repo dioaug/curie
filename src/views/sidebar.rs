@@ -1,6 +1,8 @@
+use std::rc::Rc;
+
 use gpui::{
-    App, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px, rgb, rgba, svg, transparent_black,
 };
 
@@ -15,7 +17,22 @@ const ICON_SIZE: Pixels = px(16.);
 /// Around the icon box.
 const PADDING: Pixels = px(8.);
 
-pub fn sidebar() -> Div {
+/// The sidebar's items: a label, and its icon's color.
+pub const SIDEBAR_ITEMS: [(&str, u32); 4] = [
+    ("Item1", ACCENT),
+    ("Item2", VISUAL_MODE),
+    ("Item3", NEW_MODE),
+    ("Item4", DANGER),
+];
+
+/// `selected` is the open item. `cursor` is the item Switch mode's keys
+/// act on, while it has them. `on_select` gets the index of a clicked item.
+pub fn sidebar(
+    selected: usize,
+    cursor: Option<usize>,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_select = Rc::new(on_select);
     div()
         .flex_none()
         .w(SIDEBAR_WIDTH)
@@ -28,43 +45,45 @@ pub fn sidebar() -> Div {
         .text_sm()
         .text_color(rgb(text::SECONDARY))
         .children(
-            [
-                ("Item1", ACCENT),
-                ("Item2", VISUAL_MODE),
-                ("Item3", NEW_MODE),
-                ("Item4", DANGER),
-            ]
-            .map(|(label, color)| {
-                nav_button(
-                    label,
-                    Some(PLACEHOLDER_ICON.into()),
-                    color,
-                    label,
-                    label == "Item1",
-                )
-            }),
+            SIDEBAR_ITEMS
+                .iter()
+                .enumerate()
+                .map(|(i, &(label, color))| {
+                    nav_button(label, Some(PLACEHOLDER_ICON.into()), color, label)
+                        .selected(i == selected)
+                        .cursor(cursor == Some(i))
+                        .focused(cursor.is_some())
+                        .on_click({
+                            let on_select = on_select.clone();
+                            move |_, window, cx| on_select(i, window, cx)
+                        })
+                }),
         )
 }
 
 /// A button with a label and, at its left, a box for an icon (an svg's asset
-/// path; the box is empty without one), tinted with `color`. Selected, it
-/// looks like a muted selection in the task list. Its text is Muted, white
-/// while hovered or selected. It fills its parent's width.
+/// path; the box is empty without one), tinted with `color`. It fills its
+/// parent's width. Its text is Muted, white while hovered, selected or under
+/// the cursor.
 fn nav_button(
     id: impl Into<ElementId>,
     icon: Option<SharedString>,
     color: u32,
     label: impl Into<SharedString>,
-    selected: bool,
 ) -> NavButton {
     NavButton {
         id: id.into(),
         icon,
         color,
         label: label.into(),
-        selected,
+        selected: false,
+        cursor: false,
+        focused: false,
+        on_click: None,
     }
 }
+
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 struct NavButton {
@@ -73,6 +92,35 @@ struct NavButton {
     color: u32,
     label: SharedString,
     selected: bool,
+    cursor: bool,
+    focused: bool,
+    on_click: Option<ClickHandler>,
+}
+
+impl NavButton {
+    /// The open item: it looks like a selection in the task list.
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Outlined, like the task list's cursor.
+    fn cursor(mut self, cursor: bool) -> Self {
+        self.cursor = cursor;
+        self
+    }
+
+    /// Whether its list has the keys. If not, a selection is muted, as the
+    /// task list's is behind the command input.
+    fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+
+    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for NavButton {
@@ -81,7 +129,7 @@ impl RenderOnce for NavButton {
         // it's laid out, before the pointer is checked. So the hover is kept
         // here, and the label colored by it on the next render.
         let hovered = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
-        let text_color = if self.selected || *hovered.read(cx) {
+        let text_color = if self.selected || self.cursor || *hovered.read(cx) {
             text::STRONG
         } else {
             text::MUTED
@@ -102,19 +150,31 @@ impl RenderOnce for NavButton {
             .text_color(rgb(text_color))
             // Already where it leads: nothing to click.
             .when(!self.selected, |d| d.cursor_pointer())
+            .when_some(self.on_click, |d, handler| {
+                d.on_click(move |event, window, cx| handler(event, window, cx))
+            })
             .on_hover(move |is_hovered, _, cx| {
                 hovered.update(cx, |hovered, cx| {
                     *hovered = *is_hovered;
                     cx.notify();
                 });
             })
+            .border_color(if self.cursor {
+                rgb(ACCENT).into()
+            } else if self.selected && !self.focused {
+                rgb(surface::BORDER_MUTED).into()
+            } else {
+                transparent_black()
+            })
             .map(|d| {
                 if self.selected {
-                    d.bg(rgba(selection::MUTED))
-                        .border_color(rgb(surface::BORDER_MUTED))
+                    d.bg(rgba(if self.focused {
+                        selection::BG
+                    } else {
+                        selection::MUTED
+                    }))
                 } else {
-                    d.border_color(transparent_black())
-                        .hover(|style| style.bg(rgba(selection::MUTED)))
+                    d.hover(|style| style.bg(rgba(selection::MUTED)))
                         // About half its opacity.
                         .active(|style| style.bg(rgba(selection::MUTED & !0xff | 0x07)))
                 }

@@ -26,7 +26,7 @@ use views::app_wrapper::app_wrapper;
 use views::main_content::{
     ROOT_PADDING, main_content, main_content_footer, main_content_header, main_content_wrapper,
 };
-use views::sidebar::{SIDEBAR_WIDTH, sidebar};
+use views::sidebar::{SIDEBAR_ITEMS, SIDEBAR_WIDTH, sidebar};
 
 const APP_TITLE: &str = "Curie";
 
@@ -81,6 +81,8 @@ enum Mode {
     Visual,
     New,
     Command,
+    /// The keys move through the sidebar's items.
+    Switch,
 }
 
 impl Mode {
@@ -91,6 +93,7 @@ impl Mode {
             Mode::Visual => "VISUAL",
             Mode::New => "NEW",
             Mode::Command => "COMMAND",
+            Mode::Switch => "SWITCH",
         }
     }
 
@@ -101,6 +104,7 @@ impl Mode {
             Mode::Visual => colors::VISUAL_MODE,
             Mode::New => colors::NEW_MODE,
             Mode::Command => colors::COMMAND_MODE,
+            Mode::Switch => colors::SWITCH_MODE,
         }
     }
 
@@ -370,6 +374,9 @@ struct TodoApp {
     /// The cursor's outline shows only while the keyboard is in use (or a
     /// task is being edited); a mouse click hides it until the next key press.
     show_cursor: bool,
+    /// The sidebar's open item, and the one Switch mode's keys act on.
+    sidebar_selected: usize,
+    sidebar_cursor: usize,
     /// A task toggled by mouse stays listed even if the filter now hides it,
     /// until a double-click could no longer follow (or the next key press or
     /// click elsewhere), so the second click lands on the same task.
@@ -476,6 +483,8 @@ impl TodoApp {
             visual_anchor: 0,
             command_from_visual: false,
             show_cursor: true,
+            sidebar_selected: 0,
+            sidebar_cursor: 0,
             pinned: None,
             unpin_timer: None,
             editing: 0,
@@ -514,6 +523,10 @@ impl TodoApp {
             }
             Mode::Command => window.focus(&self.command_input.focus_handle(cx)),
             Mode::Normal | Mode::Visual => window.focus(&self.focus_handle),
+            Mode::Switch => {
+                window.focus(&self.focus_handle);
+                self.sidebar_cursor = self.sidebar_selected;
+            }
         }
         // Back from Command mode, the selection is still there.
         if mode == Mode::Visual && !self.in_visual_selection() {
@@ -523,6 +536,17 @@ impl TodoApp {
             self.command_from_visual = self.mode == Mode::Visual;
         }
         self.mode = mode;
+        cx.notify();
+    }
+
+    /// Opens the sidebar's item `i`, and moves Switch mode's cursor to it. Its
+    /// work done, Switch mode ends.
+    fn select_sidebar_item(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_selected = i;
+        self.sidebar_cursor = i;
+        if self.mode == Mode::Switch {
+            self.enter_mode(Mode::Normal, window, cx);
+        }
         cx.notify();
     }
 
@@ -956,6 +980,16 @@ impl TodoApp {
             && !ks.modifiers.shift
             && !ks.modifiers.alt
             && !ks.modifiers.platform;
+        if only_ctrl && key == "s" {
+            let mode = if self.mode == Mode::Switch {
+                Mode::Normal
+            } else {
+                Mode::Switch
+            };
+            self.enter_mode(mode, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.mode == Mode::New && only_ctrl && matches!(key, "j" | "k") {
             let len = self.visible().len();
             let index = self.new_task_index.min(len);
@@ -1005,6 +1039,24 @@ impl TodoApp {
                 self.enter_mode(self.mode_after_typing(), window, cx);
                 cx.stop_propagation();
             }
+            return;
+        }
+
+        if self.mode == Mode::Switch {
+            let last = SIDEBAR_ITEMS.len() - 1;
+            match (key, ks.modifiers.shift) {
+                ("j" | "down", false) => self.sidebar_cursor = (self.sidebar_cursor + 1).min(last),
+                ("k" | "up", false) => self.sidebar_cursor = self.sidebar_cursor.saturating_sub(1),
+                ("g", false) => self.sidebar_cursor = 0,
+                ("g", true) => self.sidebar_cursor = last,
+                ("enter" | "space", false) => {
+                    self.select_sidebar_item(self.sidebar_cursor, window, cx)
+                }
+                ("escape", _) => self.enter_mode(Mode::Normal, window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
 
@@ -1345,8 +1397,9 @@ impl Render for TodoApp {
                 // doesn't compete with the menu.
                 rgb(surface::BORDER_MUTED).into()
             } else if cursor_task == Some(i) {
-                // Muted behind the command input, so it doesn't compete with it.
-                if self.mode == Mode::Command {
+                // Muted while the command input or the sidebar has the keys,
+                // so it doesn't compete with them.
+                if matches!(self.mode, Mode::Command | Mode::Switch) {
                     rgb(surface::BORDER_MUTED).into()
                 } else {
                     rgb(ACCENT).into()
@@ -1615,20 +1668,29 @@ impl Render for TodoApp {
                 cx.notify();
             }))
             // Any click, on a task or not, hides the cursor's outline and
-            // leaves Visual mode.
+            // leaves Visual and Switch mode.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     this.show_cursor = false;
                     this.task_menu = None;
-                    if this.mode == Mode::Visual {
+                    if matches!(this.mode, Mode::Visual | Mode::Switch) {
                         this.enter_mode(Mode::Normal, window, cx);
                     }
                     this.start_box_select(event.position);
                     cx.notify();
                 }),
             )
-            .child(sidebar())
+            .child({
+                let app = cx.entity();
+                sidebar(
+                    self.sidebar_selected,
+                    (self.mode == Mode::Switch).then_some(self.sidebar_cursor),
+                    move |i, window, cx| {
+                        app.update(cx, |this, cx| this.select_sidebar_item(i, window, cx))
+                    },
+                )
+            })
             .child(
                 main_content_wrapper()
                     .child(main_content_header(header, CONTENT_MAX_WIDTH))

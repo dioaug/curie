@@ -24,6 +24,7 @@ pub const EDIT_MODE: u32 = ACCENT;
 pub const VISUAL_MODE: u32 = 0xc678dd;
 pub const NEW_MODE: u32 = 0xe5c07b;
 pub const COMMAND_MODE: u32 = surface::RAISED1;
+pub const SWITCH_MODE: u32 = 0x61afef;
 
 pub mod selection {
     use super::ACCENT;

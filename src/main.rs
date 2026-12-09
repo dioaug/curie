@@ -228,19 +228,24 @@ fn clamp_px(value: Pixels, low: Pixels, high: Pixels) -> Pixels {
     }
 }
 
+/// How far the list is scrolled, as the next layout will have it. A wheel
+/// scroll moves the offset past the ends until layout clamps it: read raw,
+/// anything placed by it (the selection box, rows' bounds) jumps for a frame.
+fn scroll_y(list: &ScrollHandle) -> Pixels {
+    clamp_px(list.offset().y, -list.max_offset().height, px(0.))
+}
+
 /// Scrolls the list the least it takes to keep `row` (in the list's
 /// unscrolled layout) clear of its faded edges, so there's room to see what
 /// comes next. Rows near the ends stop where the list stops scrolling.
 fn reveal_row(list: &ScrollHandle, row: Bounds<Pixels>) {
     let view = list.bounds();
-    let offset = list.offset();
     // The top wins for a row too tall to clear both.
-    let y = offset
-        .y
+    let y = scroll_y(list)
         .min(view.bottom() - EDGE_FADE - row.bottom())
         .max(view.top() + EDGE_FADE - row.top());
     list.set_offset(point(
-        offset.x,
+        list.offset().x,
         clamp_px(y, -list.max_offset().height, px(0.)),
     ));
 }
@@ -654,7 +659,7 @@ impl TodoApp {
     /// Where each listed task's row is on screen, in list order. Item bounds
     /// don't include the scroll offset.
     fn row_bounds(&self) -> Vec<Bounds<Pixels>> {
-        let scroll_y = self.list_scroll.offset().y;
+        let scroll_y = scroll_y(&self.list_scroll);
         (0..self.visible().len())
             .filter_map(|position| self.list_scroll.bounds_for_item(position))
             .map(|mut bounds| {
@@ -687,7 +692,7 @@ impl TodoApp {
                 },
             )
         };
-        let start = select.start(self.list_scroll.offset().y);
+        let start = select.start(scroll_y(&self.list_scroll));
         let (a, b) = (clamp(start, visible_only), clamp(select.current, true));
         Bounds::from_corners(
             Point::new(
@@ -711,7 +716,7 @@ impl TodoApp {
         if self.mode == Mode::Normal && self.drag.is_none() && in_list_band && !on_row {
             self.box_select = Some(BoxSelect {
                 start: position,
-                start_scroll: self.list_scroll.offset().y,
+                start_scroll: scroll_y(&self.list_scroll),
                 current: position,
                 active: false,
                 scrolled_at: None,
@@ -738,7 +743,7 @@ impl TodoApp {
             }
             select.active = true;
         }
-        let downward = select.current.y >= select.start(self.list_scroll.offset().y).y;
+        let downward = select.current.y >= select.start(scroll_y(&self.list_scroll)).y;
         let bounds = self.box_select_bounds(self.box_select.as_ref().unwrap(), false, window);
         let touched: Vec<usize> = self
             .row_bounds()
@@ -1168,7 +1173,7 @@ impl Render for TodoApp {
         // Where the rows are on screen, for keeping a dragged row's copy
         // inside the list. Item bounds don't include the scroll offset.
         let list_bounds = self.list_scroll.bounds();
-        let scroll_y = self.list_scroll.offset().y;
+        let scroll_y = scroll_y(&self.list_scroll);
         let row_count = self.list_scroll.children_count();
         let (rows_top, rows_bottom) = match (
             self.list_scroll.bounds_for_item(0),

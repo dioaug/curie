@@ -43,6 +43,8 @@ const FONTS: [&[u8]; 2] = [
 
 const CHECK_ICON: &str = "check.svg";
 const ELLIPSIS_ICON: &str = "ellipsis-vertical.svg";
+/// Stands in where a real icon will go.
+const PLACEHOLDER_ICON: &str = "placeholder.svg";
 
 /// Serves the SVGs that `svg().path(...)` loads, embedded in the binary.
 struct Assets;
@@ -54,12 +56,17 @@ impl AssetSource for Assets {
             ELLIPSIS_ICON => Some(Cow::Borrowed(include_bytes!(
                 "../assets/ellipsis-vertical.svg"
             ))),
+            PLACEHOLDER_ICON => Some(Cow::Borrowed(include_bytes!("../assets/placeholder.svg"))),
             _ => None,
         })
     }
 
     fn list(&self, _path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(vec![CHECK_ICON.into(), ELLIPSIS_ICON.into()])
+        Ok(vec![
+            CHECK_ICON.into(),
+            ELLIPSIS_ICON.into(),
+            PLACEHOLDER_ICON.into(),
+        ])
     }
 }
 

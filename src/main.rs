@@ -1365,7 +1365,7 @@ impl Render for TodoApp {
                     .text_xl()
                     .font_weight(FontWeight::BOLD)
                     .px_2()
-                    .child(APP_TITLE),
+                    .child("Title"),
             )
             .child(
                 div()
@@ -1512,6 +1512,7 @@ impl Render for TodoApp {
                             .track_scroll(&self.list_scroll)
                             .scrollbar_visibility(ScrollbarVisibility::Scrolling)
                             .reveal_scrollbar(self.moved_at)
+                            .fade_edges(rgb(surface::BASE))
                             .flex_1()
                             .px(ROOT_PADDING)
                             .py_3()

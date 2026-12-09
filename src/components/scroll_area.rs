@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext, DragMoveEvent, ElementId, EmptyView,
-    EntityId, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
+    EntityId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
     RenderOnce, ScrollHandle, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
-    div, point, prelude::FluentBuilder, px, rgba,
+    div, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px, rgba,
 };
 
 /// Fully shown, after scrolling, before it starts to fade.
@@ -33,6 +33,9 @@ const MIN_THUMB_HEIGHT: Pixels = px(24.);
 // Translucent white, so the thumb shows the same over any background.
 const THUMB: u32 = 0xffffff40;
 const THUMB_ACTIVE: u32 = 0xffffff73;
+
+/// How far the edges fade, with `fade_edges`.
+const EDGE_FADE: Pixels = px(64.);
 
 /// The scrollbar shows while the pointer is anywhere over this group.
 const GROUP: &str = "scroll-area";
@@ -55,6 +58,7 @@ pub struct ScrollArea {
     handle: Option<ScrollHandle>,
     visibility: ScrollbarVisibility,
     revealed_at: Option<Instant>,
+    fade: Option<Hsla>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
 }
@@ -66,6 +70,7 @@ impl ScrollArea {
             handle: None,
             visibility: ScrollbarVisibility::default(),
             revealed_at: None,
+            fade: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
         }
@@ -88,6 +93,14 @@ impl ScrollArea {
     /// only a new one shows it again.
     pub fn reveal_scrollbar(mut self, at: Option<Instant>) -> Self {
         self.revealed_at = at;
+        self
+    }
+
+    /// Fades the content out at the top and bottom edges while there's more
+    /// of it past them, into `background`: the color behind the area. (gpui
+    /// can't fade the content itself, so this paints over it.)
+    pub fn fade_edges(mut self, background: impl Into<Hsla>) -> Self {
+        self.fade = Some(background.into());
         self
     }
 }
@@ -254,6 +267,31 @@ impl RenderOnce for ScrollArea {
         // presses) once it has faded.
         let fading = !hover && !held && state_now.showing();
         let area = state.entity_id();
+
+        // Each edge's fade strengthens over the first `EDGE_FADE` scrolled away
+        // from that end, so it doesn't pop in.
+        let fades = self.fade.map(|color| {
+            let scrolled = -handle.offset().y;
+            let left = handle.max_offset().height - scrolled;
+            let strength = |distance: Pixels| (distance / EDGE_FADE).clamp(0., 1.);
+            let fade = |angle: f32, strength: f32| {
+                // From transparent to the background, towards the edge.
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .h(EDGE_FADE)
+                    .bg(linear_gradient(
+                        angle,
+                        linear_color_stop(color.opacity(0.), 0.),
+                        linear_color_stop(color.opacity(strength), 1.),
+                    ))
+            };
+            [
+                (strength(scrolled) > 0.).then(|| fade(0., strength(scrolled)).top_0()),
+                (strength(left) > 0.).then(|| fade(180., strength(left)).bottom_0()),
+            ]
+        });
         let thumb = Thumb::new(&handle).filter(|_| shown);
 
         let (outer, inner) = split_style(self.style);
@@ -401,6 +439,7 @@ impl RenderOnce for ScrollArea {
             .flex()
             .flex_col()
             .child(viewport)
+            .children(fades.into_iter().flatten().flatten())
             .children(scrollbar)
             .child(check)
     }

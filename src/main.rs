@@ -509,7 +509,7 @@ impl TodoApp {
             show_cursor: true,
             sidebar_selected: 0,
             sidebar_cursor: 0,
-            sidebar_compact: false,
+            sidebar_compact: true,
             pinned: None,
             unpin_timer: None,
             editing: 0,

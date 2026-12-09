@@ -6,3 +6,4 @@ pub mod key_hint;
 pub mod scroll_area;
 pub mod task_item;
 pub mod text_input;
+pub mod tooltip;

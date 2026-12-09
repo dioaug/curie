@@ -8,6 +8,7 @@ use gpui::{
 
 use super::main_content::ROOT_PADDING;
 use crate::PLACEHOLDER_ICON;
+use crate::components::tooltip::{Tooltip, TooltipDirection};
 use crate::theme::colors::{ACCENT, DANGER, NEW_MODE, VISUAL_MODE, selection, surface, text};
 
 const SIDEBAR_WIDTH: Pixels = px(320.);
@@ -156,7 +157,9 @@ impl RenderOnce for NavButton {
             text::MUTED
         };
         let color = self.color.unwrap_or(text_color);
-        div()
+        let tooltip_id = ElementId::NamedChild(Box::new(self.id.clone()), "tooltip".into());
+        let label = self.label.clone();
+        let button = div()
             .id(self.id)
             .flex()
             .items_center()
@@ -222,6 +225,18 @@ impl RenderOnce for NavButton {
                         d.child(svg().path(icon).size(ICON_SIZE).text_color(rgb(color)))
                     }),
             )
-            .when(!self.compact, |d| d.child(self.label))
+            .when(!self.compact, |d| d.child(self.label));
+
+        // Compact hides the label, so it's shown on hover instead, and all
+        // together in Switch mode.
+        if self.compact {
+            Tooltip::new(tooltip_id, label)
+                .direction(TooltipDirection::Right)
+                .open(self.focused)
+                .child(button)
+                .into_any_element()
+        } else {
+            button.into_any_element()
+        }
     }
 }

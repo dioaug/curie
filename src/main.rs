@@ -627,12 +627,15 @@ impl TodoApp {
 
     /// Marks the selected tasks done, or undone if they all already are.
     fn toggle_selection(&mut self) {
-        let selected = self.selected_tasks();
-        let all_done = selected.iter().all(|&i| self.tasks[i].done);
-        for i in selected {
-            self.tasks[i].set_done(!all_done);
+        let all_done = self.selected_tasks().iter().all(|&i| self.tasks[i].done);
+        self.set_selection_done(!all_done);
+    }
+
+    fn set_selection_done(&mut self, done: bool) {
+        for i in self.selected_tasks() {
+            self.tasks[i].set_done(done);
         }
-        // Toggled tasks may have left the filtered list.
+        // Changed tasks may have left the filtered list.
         self.clamp_cursor();
     }
 
@@ -1100,6 +1103,8 @@ impl TodoApp {
                     .font_weight(FontWeight::BOLD)
                     .child(format!("{} selected", self.selection().len())),
             )
+            .child(self.mark_selection_button(true, cx))
+            .child(self.mark_selection_button(false, cx))
             .child(
                 Button::new("delete", "Delete")
                     .variant(ButtonVariant::Danger)
@@ -1113,6 +1118,24 @@ impl TodoApp {
                         cx.notify();
                     })),
             )
+    }
+
+    fn mark_selection_button(&self, done: bool, cx: &mut Context<Self>) -> Button {
+        let (id, label) = if done {
+            ("mark-done", "Mark as done")
+        } else {
+            ("mark-in-progress", "Mark as in progress")
+        };
+        Button::new(id, label)
+            .ghost(true)
+            .full_width(true)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.task_menu = None;
+                this.unpin();
+                this.set_selection_done(done);
+                this.enter_mode(Mode::Normal, window, cx);
+                cx.notify();
+            }))
     }
 }
 

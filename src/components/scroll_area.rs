@@ -271,8 +271,12 @@ impl RenderOnce for ScrollArea {
         // Each edge's fade strengthens over the first `EDGE_FADE` scrolled away
         // from that end, so it doesn't pop in.
         let fades = self.fade.map(|color| {
-            let scrolled = -handle.offset().y;
-            let left = handle.max_offset().height - scrolled;
+            let max = handle.max_offset().height;
+            // A wheel scroll moves the offset past the ends until the next
+            // layout clamps it, so clamp here too: else a fade flashes for a
+            // frame, even in a list that doesn't scroll.
+            let scrolled = (-handle.offset().y).clamp(px(0.), max);
+            let left = max - scrolled;
             let strength = |distance: Pixels| (distance / EDGE_FADE).clamp(0., 1.);
             let fade = |angle: f32, strength: f32| {
                 // From transparent to the background, towards the edge.

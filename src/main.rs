@@ -525,6 +525,12 @@ impl TodoApp {
         self.mode == Mode::Visual || (self.mode == Mode::Command && self.command_from_visual)
     }
 
+    /// Whether a Visual selection spans more than one task, so the cursor's
+    /// menu acts on them all.
+    fn selecting_many(&self) -> bool {
+        self.in_visual_selection() && self.selection().len() > 1
+    }
+
     /// Emptying the text keeps the old text rather than deleting the task.
     /// Also puts the cursor back on the edited task.
     fn save_edit(&mut self, cx: &App) {
@@ -1040,8 +1046,12 @@ impl TodoApp {
 }
 
 impl TodoApp {
-    /// The actions for task `i`, opened from its row's ⋮ button.
+    /// The actions for task `i`, opened from its row's ⋮ button; or, while
+    /// several tasks are selected, for all of them.
     fn task_menu(&self, i: usize, cx: &mut Context<Self>) -> DropdownMenu {
+        if self.selecting_many() {
+            return self.selection_menu(cx);
+        }
         DropdownMenu::new("task-menu")
             .child(
                 Button::new("edit", "Edit")
@@ -1075,6 +1085,31 @@ impl TodoApp {
                         this.unpin();
                         this.tasks.remove(i);
                         this.clamp_cursor();
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn selection_menu(&self, cx: &mut Context<Self>) -> DropdownMenu {
+        DropdownMenu::new("selection-menu")
+            .child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .child(format!("{} selected", self.selection().len())),
+            )
+            .child(
+                Button::new("delete", "Delete")
+                    .variant(ButtonVariant::Danger)
+                    .ghost(true)
+                    .full_width(true)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.task_menu = None;
+                        this.unpin();
+                        this.delete_selection();
+                        this.enter_mode(Mode::Normal, window, cx);
                         cx.notify();
                     })),
             )
@@ -1169,6 +1204,11 @@ impl Render for TodoApp {
                 .w(column.size.width)
         });
 
+        // Only the cursor's row then has a menu, for the whole selection.
+        let selecting_many = self.selecting_many();
+        // Mutes the selection, as the command input does: the menu acts on it.
+        let selection_menu_open = selecting_many && self.task_menu.is_some();
+
         // `i` indexes `tasks`; `position` is the row's place in the list.
         let items = visible.iter().enumerate().map(|(position, &i)| {
             let task = &self.tasks[i];
@@ -1192,9 +1232,11 @@ impl Render for TodoApp {
             };
 
             let menu_open = self.task_menu == Some(i);
+            let selection_menu = selecting_many && cursor_task == Some(i);
             // Hidden (but still taking up space, so the row doesn't shift) until
             // the pointer is over its row, unless its menu is open; always while
-            // the row is edited.
+            // the row is edited. While several tasks are selected, only the
+            // cursor's row has one, always shown.
             let menu_trigger = div()
                 .relative()
                 .flex_none()
@@ -1203,8 +1245,8 @@ impl Render for TodoApp {
                 .h(line_height)
                 .flex()
                 .items_center()
-                .when(!menu_open, |d| d.invisible())
-                .when(!editing, |d| {
+                .when(!menu_open && !selection_menu, |d| d.invisible())
+                .when(!editing && !selecting_many, |d| {
                     d.group_hover(TASK_ROW, |style| style.visible())
                 })
                 .child(
@@ -1221,6 +1263,12 @@ impl Render for TodoApp {
                             cx.stop_propagation();
                             if this.task_menu == Some(i) {
                                 this.task_menu = None;
+                            } else if this.selecting_many() {
+                                // Keep the selection the menu acts on.
+                                if this.mode == Mode::Command {
+                                    this.enter_mode(Mode::Visual, window, cx);
+                                }
+                                this.task_menu = Some(i);
                             } else {
                                 // Like clicking the row: the menu's task gets
                                 // the cursor.
@@ -1267,6 +1315,7 @@ impl Render for TodoApp {
             };
 
             let selected = self.in_visual_selection() && selection.contains(&position);
+            let muted = menu_open || (selected && selection_menu_open);
             let cursor_bar = !self.show_cursor
                 && self.mode == Mode::Normal
                 && position == self.cursor
@@ -1305,7 +1354,7 @@ impl Render for TodoApp {
                 })
                 .border_color(border)
                 .when(selected, |d| {
-                    if self.mode == Mode::Command {
+                    if self.mode == Mode::Command || muted {
                         d.bg(rgba(selection::MUTED))
                     } else {
                         d.bg(rgba(selection::BG))
@@ -1315,7 +1364,7 @@ impl Render for TodoApp {
                 .map(|d| {
                     if editing {
                         d.bg(rgb(surface::SUNKEN))
-                    } else if menu_open {
+                    } else if muted {
                         d.bg(rgba(selection::MUTED))
                             .hover(|style| style.bg(rgba(selection::MUTED)))
                     } else if selected {

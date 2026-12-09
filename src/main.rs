@@ -1710,52 +1710,10 @@ impl Render for TodoApp {
         }
 
         let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .px_2()
-                    .child("Title"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .p_0p5()
-                    .rounded_lg()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .children(Filter::ALL.map(|filter| {
-                        let active = filter == self.filter;
-                        let hovered = self.hovered_filter == Some(filter);
-                        div()
-                            .id(filter.label())
-                            .px_2()
-                            .py_0p5()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .when(active, |d| d.bg(rgb(surface::RAISED1)))
-                            .text_color(if active || hovered {
-                                rgb(text::STRONG)
-                            } else {
-                                rgb(text::SECONDARY)
-                            })
-                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                                if *hovered {
-                                    this.hovered_filter = Some(filter);
-                                } else if this.hovered_filter == Some(filter) {
-                                    this.hovered_filter = None;
-                                }
-                                cx.notify();
-                            }))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.set_filter(filter, window, cx)
-                            }))
-                            .child(filter.label())
-                    })),
-            );
+            .text_xl()
+            .font_weight(FontWeight::BOLD)
+            .px_2()
+            .child("Title");
 
         let empty_hint = div()
             .flex()
@@ -1824,7 +1782,61 @@ impl Render for TodoApp {
             .text_xs()
             .font_weight(FontWeight::BOLD)
             .child(self.mode.label());
-        let footer = div().flex().child(mode_indicator);
+        let filter_tabs = div()
+            .flex()
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .children(Filter::ALL.map(|filter| {
+                let active = filter == self.filter;
+                let hovered = self.hovered_filter == Some(filter);
+                let count = self
+                    .tasks
+                    .iter()
+                    .filter(|task| filter.matches(task))
+                    .count();
+                // The mode indicator's box, so the two match.
+                div()
+                    .id(filter.label())
+                    .px_2()
+                    .h_6()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .pt(px(2.))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(rgb(surface::RAISED1)))
+                    .text_color(if active || hovered {
+                        rgb(text::STRONG)
+                    } else {
+                        rgb(text::SECONDARY)
+                    })
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hovered_filter = Some(filter);
+                        } else if this.hovered_filter == Some(filter) {
+                            this.hovered_filter = None;
+                        }
+                        cx.notify();
+                    }))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.set_filter(filter, window, cx)),
+                    )
+                    .gap_1()
+                    .child(filter.label())
+                    .child(
+                        div()
+                            .text_color(rgb(text::SECONDARY))
+                            .child(count.to_string()),
+                    )
+            }));
+
+        let footer = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(mode_indicator)
+            .child(filter_tabs);
 
         app_wrapper()
             .track_focus(&self.focus_handle)

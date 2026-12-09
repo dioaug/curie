@@ -419,12 +419,15 @@ impl RenderOnce for ScrollArea {
 
         // Rendering uses the last frame's layout, so if this frame's differs
         // (the content changed size, or the box scrolled to a child after
-        // rendering), render again.
+        // rendering), render again. The scrollable height is checked too:
+        // the fades follow it even while the scrollbar is hidden.
         let check_handle = handle.clone();
+        let max_offset = handle.max_offset();
         let check = canvas(
             move |_, window, _| {
                 let layout_changed = Thumb::new(&check_handle).filter(|_| shown) != thumb
-                    || check_handle.offset() != handle.offset();
+                    || check_handle.offset() != handle.offset()
+                    || check_handle.max_offset() != max_offset;
                 if layout_changed || fading {
                     window.request_animation_frame();
                 }

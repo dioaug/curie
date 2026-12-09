@@ -17,12 +17,12 @@ const ICON_SIZE: Pixels = px(16.);
 /// Around the icon box.
 const PADDING: Pixels = px(8.);
 
-/// The sidebar's items: a label, and its icon's color.
-pub const SIDEBAR_ITEMS: [(&str, u32); 4] = [
-    ("Item1", ACCENT),
-    ("Item2", VISUAL_MODE),
-    ("Item3", NEW_MODE),
-    ("Item4", DANGER),
+/// The sidebar's items: a label, and its icon's color (see `nav_button`).
+pub const SIDEBAR_ITEMS: [(&str, Option<u32>); 4] = [
+    ("Item1", None),
+    ("Item2", Some(VISUAL_MODE)),
+    ("Item3", Some(NEW_MODE)),
+    ("Item4", Some(DANGER)),
 ];
 
 /// `selected` is the open item. `cursor` is the item Switch mode's keys
@@ -62,13 +62,13 @@ pub fn sidebar(
 }
 
 /// A button with a label and, at its left, a box for an icon (an svg's asset
-/// path; the box is empty without one), tinted with `color`. It fills its
-/// parent's width. Its text is Muted, white while hovered, selected or under
-/// the cursor.
+/// path; the box is empty without one). It fills its parent's width. Its text
+/// is Muted, white while hovered, selected or under the cursor. The icon and
+/// its box are tinted with `color`, or without one, the label's color.
 fn nav_button(
     id: impl Into<ElementId>,
     icon: Option<SharedString>,
-    color: u32,
+    color: Option<u32>,
     label: impl Into<SharedString>,
 ) -> NavButton {
     NavButton {
@@ -89,7 +89,7 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 struct NavButton {
     id: ElementId,
     icon: Option<SharedString>,
-    color: u32,
+    color: Option<u32>,
     label: SharedString,
     selected: bool,
     cursor: bool,
@@ -134,7 +134,7 @@ impl RenderOnce for NavButton {
         } else {
             text::MUTED
         };
-        let color = self.color;
+        let color = self.color.unwrap_or(text_color);
         div()
             .id(self.id)
             .flex()

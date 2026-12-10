@@ -33,6 +33,11 @@ use box_select::{BoxSelect, box_select_listeners};
 use drag::{Drag, DraggedTask, NoDragPreview};
 use task_item::{drag_preview, group_drag_preview, new_task_item, task_item, task_text};
 
+pub use keys::{
+    Delete, Edit, EditAtStart, MoveTaskDown, MoveTaskUp, NewTaskAbove, NewTaskBelow, ToggleDone,
+    ToggleVisual,
+};
+
 /// Hover group name for a task row; each row's delete button reacts only to
 /// hovering its own row (the nearest ancestor with this name).
 const TASK_ROW: &str = "task-row";
@@ -133,7 +138,12 @@ impl TaskListView {
             // Clicking outside a text field leaves Edit or New mode, keeping
             // any edit: on the view's empty space, or anywhere outside it.
             cx.on_focus(&focus_handle, window, |this, _, cx| this.stop_typing(cx)),
-            cx.on_focus_out(&focus_handle, window, |this, _, _, cx| this.stop_typing(cx)),
+            // It closes a task's menu too: the workspace's keys (ctrl+s, `:`)
+            // take the focus away without this view hearing them.
+            cx.on_focus_out(&focus_handle, window, |this, _, _, cx| {
+                this.task_menu = None;
+                this.stop_typing(cx);
+            }),
         ];
 
         window.focus(&focus_handle);
@@ -193,11 +203,6 @@ impl TaskListView {
         }
         self.mode = mode;
         cx.notify();
-    }
-
-    /// While typing, the workspace leaves `:` to the text field.
-    pub fn is_typing(&self) -> bool {
-        self.mode.is_typing()
     }
 
     pub fn set_workspace_mode(&mut self, mode: Option<WorkspaceMode>, cx: &mut Context<Self>) {
@@ -722,9 +727,8 @@ impl Render for TaskListView {
             .child(mode_indicator)
             .child(filter_tabs);
 
-        main_content_wrapper()
+        self.on_actions(main_content_wrapper(), cx)
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
             // Dropping anywhere ends a drag; the task has already moved.
             // Heard wherever the pointer is, even outside the list.
             .on_drag_move(

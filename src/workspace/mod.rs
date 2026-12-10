@@ -2,10 +2,11 @@ mod entry;
 pub mod views;
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, KeyContext, MouseButton, Subscription, Window,
+    actions, div, prelude::*, px,
 };
 
+use crate::actions::{Cancel, MoveDown, MoveToBottom, MoveToTop, MoveUp};
 use crate::assets::PLACEHOLDER_ICON;
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
@@ -14,6 +15,16 @@ use crate::mode::WorkspaceMode;
 use entry::{Entry, EntryView};
 use views::board::BoardView;
 use views::task_list::TaskListView;
+
+actions!(
+    workspace,
+    [
+        ToggleSwitchMode,
+        CommandMode,
+        /// Opens the sidebar's item under the Switch mode cursor.
+        OpenEntry,
+    ]
+);
 
 pub struct Workspace {
     /// Has the keys in Switch mode.
@@ -43,13 +54,6 @@ impl Workspace {
             },
             Entry {
                 id: 1,
-                title: "Board".into(),
-                icon: PLACEHOLDER_ICON.into(),
-                color: None,
-                view: EntryView::Board(cx.new(BoardView::new)),
-            },
-            Entry {
-                id: 2,
                 title: "Board".into(),
                 icon: PLACEHOLDER_ICON.into(),
                 color: None,
@@ -145,61 +149,40 @@ impl Workspace {
         self.set_mode(None, window, cx);
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let ks = &event.keystroke;
-        let key = ks.key.as_str();
-        let modifiers = &ks.modifiers;
-        let only_ctrl =
-            modifiers.control && !modifiers.shift && !modifiers.alt && !modifiers.platform;
-        if only_ctrl && key == "s" {
-            let mode = if self.mode == Some(WorkspaceMode::Switch) {
-                None
-            } else {
-                Some(WorkspaceMode::Switch)
-            };
-            self.set_mode(mode, window, cx);
-            cx.stop_propagation();
-            return;
-        }
-        if modifiers.control || modifiers.alt || modifiers.platform {
-            return;
-        }
+    fn toggle_switch_mode(
+        &mut self,
+        _: &ToggleSwitchMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = if self.mode == Some(WorkspaceMode::Switch) {
+            None
+        } else {
+            Some(WorkspaceMode::Switch)
+        };
+        self.set_mode(mode, window, cx);
+    }
 
-        match self.mode {
-            Some(WorkspaceMode::Switch) => {
-                let last = self.entries.len() - 1;
-                match (key, modifiers.shift) {
-                    ("j" | "down", false) => {
-                        self.sidebar_cursor = (self.sidebar_cursor + 1).min(last)
-                    }
-                    ("k" | "up", false) => {
-                        self.sidebar_cursor = self.sidebar_cursor.saturating_sub(1)
-                    }
-                    ("g", false) => self.sidebar_cursor = 0,
-                    ("g", true) => self.sidebar_cursor = last,
-                    ("enter" | "space", false) => {
-                        self.select_sidebar_item(self.sidebar_cursor, window, cx)
-                    }
-                    ("escape", _) => self.set_mode(None, window, cx),
-                    _ => return,
-                }
-            }
-            // Other keys are typed into the input.
-            Some(WorkspaceMode::Command) => {
-                if key != "escape" {
-                    return;
-                }
-                self.set_mode(None, window, cx);
-            }
-            None => {
-                if key != ":" || self.open_view().is_typing(cx) {
-                    return;
-                }
-                self.set_mode(Some(WorkspaceMode::Command), window, cx);
-            }
-        }
-        cx.stop_propagation();
+    fn command_mode(&mut self, _: &CommandMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_mode(Some(WorkspaceMode::Command), window, cx);
+    }
+
+    fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_mode(None, window, cx);
+    }
+
+    fn move_sidebar_cursor(&mut self, to: usize, cx: &mut Context<Self>) {
+        self.sidebar_cursor = to.min(self.entries.len() - 1);
         cx.notify();
+    }
+
+    fn key_context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        context.add("Workspace");
+        if let Some(mode) = self.mode {
+            context.set("mode", mode.context_name());
+        }
+        context
     }
 }
 
@@ -233,8 +216,26 @@ impl Render for Workspace {
             );
 
         app_wrapper()
+            .key_context(self.key_context())
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(Self::toggle_switch_mode))
+            .on_action(cx.listener(Self::command_mode))
+            .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                this.move_sidebar_cursor(this.sidebar_cursor + 1, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                this.move_sidebar_cursor(this.sidebar_cursor.saturating_sub(1), cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveToTop, _, cx| this.move_sidebar_cursor(0, cx)))
+            .on_action(
+                cx.listener(|this, _: &MoveToBottom, _, cx| {
+                    this.move_sidebar_cursor(usize::MAX, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &OpenEntry, window, cx| {
+                this.select_sidebar_item(this.sidebar_cursor, window, cx)
+            }))
             // Any click leaves Switch mode.
             .on_mouse_down(
                 MouseButton::Left,

@@ -28,13 +28,6 @@ impl EntryView {
         }
     }
 
-    pub fn is_typing(&self, cx: &App) -> bool {
-        match self {
-            EntryView::Tasks(view) => view.read(cx).is_typing(),
-            EntryView::Board(view) => view.read(cx).is_typing(),
-        }
-    }
-
     pub fn set_workspace_mode(&self, mode: Option<WorkspaceMode>, cx: &mut App) {
         match self {
             EntryView::Tasks(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),

@@ -1,5 +1,7 @@
+mod actions;
 mod assets;
 mod components;
+mod keymap;
 mod layout;
 mod mode;
 mod model;
@@ -28,6 +30,7 @@ fn main() {
             .add_fonts(FONTS.into_iter().map(Cow::Borrowed).collect())
             .expect("bundled fonts should load");
         text_input::bind_keys(cx);
+        keymap::bind_keys(cx);
 
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {

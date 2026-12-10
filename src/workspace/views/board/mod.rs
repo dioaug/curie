@@ -25,10 +25,6 @@ impl BoardView {
         }
     }
 
-    pub fn is_typing(&self) -> bool {
-        false
-    }
-
     pub fn set_workspace_mode(&mut self, mode: Option<WorkspaceMode>, cx: &mut Context<Self>) {
         self.workspace_mode = mode;
         cx.notify();
@@ -55,6 +51,7 @@ impl Render for BoardView {
             .child("Nothing here yet.");
 
         main_content_wrapper()
+            .key_context("Board")
             .track_focus(&self.focus_handle)
             .child(main_content_header(header, CONTENT_MAX_WIDTH))
             .child(main_content(

@@ -1,57 +1,154 @@
 use std::time::Instant;
 
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{Action, App, Context, Div, KeyContext, Window, actions, prelude::*};
 
 use super::TaskListView;
+use crate::actions::{Cancel, MoveDown, MoveToBottom, MoveToTop, MoveUp};
 use crate::mode::Mode;
 use crate::model::task::Filter;
 
-impl TaskListView {
-    pub(super) fn on_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Keys left unhandled (no `stop_propagation`) go on to the workspace,
-        // which takes ctrl+s and `:`.
+actions!(
+    task_list,
+    [
+        Edit,
+        EditAtStart,
+        NewTaskBelow,
+        NewTaskAbove,
+        ToggleVisual,
+        ToggleDone,
+        Delete,
+        /// Moves the selection (in Normal mode, the cursor's task) past its
+        /// neighbour; in New mode, where the new task goes.
+        MoveTaskDown,
+        MoveTaskUp,
+    ]
+);
 
-        // Any key closes a task's menu; Esc does nothing else.
+/// Runs `handler` for action `A`, as a key press: see `key_pressed`.
+fn on<A: Action>(
+    cx: &mut Context<TaskListView>,
+    handler: fn(&mut TaskListView, &mut Window, &mut Context<TaskListView>),
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, _: &A, window, cx| {
+        this.key_pressed(cx);
+        handler(this, window, cx);
+        this.show_cursor = true;
+        cx.notify();
+    })
+}
+
+impl TaskListView {
+    pub(super) fn on_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
+        let mut context = KeyContext::default();
+        context.add("TaskList");
+        context.set("mode", self.mode.context_name());
+        root.key_context(context)
+            // Keys that no action took.
+            .on_key_down(cx.listener(|this, _, _, cx| this.key_pressed(cx)))
+            .on_action(cx.listener(Self::cancel))
+            .on_action(on::<MoveDown>(cx, |this, _, _| {
+                this.move_cursor(this.cursor + 1);
+                this.moved_at = Some(Instant::now());
+            }))
+            .on_action(on::<MoveUp>(cx, |this, _, _| {
+                this.move_cursor(this.cursor.saturating_sub(1));
+                this.moved_at = Some(Instant::now());
+            }))
+            .on_action(on::<MoveToTop>(cx, |this, _, _| this.move_cursor(0)))
+            .on_action(on::<MoveToBottom>(cx, |this, _, _| {
+                this.move_cursor(usize::MAX)
+            }))
+            .on_action(on::<Edit>(cx, |this, window, cx| {
+                if this.has_rows() {
+                    this.enter_mode(Mode::Edit, window, cx);
+                }
+            }))
+            .on_action(on::<EditAtStart>(cx, |this, window, cx| {
+                if this.has_rows() {
+                    this.enter_mode(Mode::Edit, window, cx);
+                    this.editor.update(cx, |editor, cx| editor.move_to(0, cx));
+                }
+            }))
+            .on_action(on::<NewTaskBelow>(cx, |this, window, cx| {
+                this.new_task(false, window, cx)
+            }))
+            .on_action(on::<NewTaskAbove>(cx, |this, window, cx| {
+                this.new_task(true, window, cx)
+            }))
+            .on_action(on::<ToggleVisual>(cx, |this, window, cx| {
+                if this.mode == Mode::Visual {
+                    this.enter_mode(Mode::Normal, window, cx);
+                } else if this.has_rows() {
+                    this.enter_mode(Mode::Visual, window, cx);
+                }
+            }))
+            .on_action(on::<ToggleDone>(cx, |this, window, cx| {
+                if this.has_rows() {
+                    this.toggle_selection();
+                    this.enter_mode(Mode::Normal, window, cx);
+                }
+            }))
+            .on_action(on::<Delete>(cx, |this, window, cx| {
+                if this.has_rows() {
+                    this.delete_selection();
+                    this.enter_mode(Mode::Normal, window, cx);
+                }
+            }))
+            .on_action(on::<MoveTaskDown>(cx, |this, _, _| this.move_task(true)))
+            .on_action(on::<MoveTaskUp>(cx, |this, _, _| this.move_task(false)))
+    }
+
+    /// Any key closes a task's menu, and unpins the task a click toggled.
+    fn key_pressed(&mut self, cx: &mut Context<Self>) {
         if self.task_menu.take().is_some() {
             cx.notify();
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
-                return;
-            }
         }
         self.unpin();
-        let ks = &event.keystroke;
-        let key = ks.key.as_str();
+    }
 
-        let only_ctrl = ks.modifiers.control
-            && !ks.modifiers.shift
-            && !ks.modifiers.alt
-            && !ks.modifiers.platform;
-        if self.mode == Mode::New && only_ctrl && matches!(key, "j" | "k") {
+    fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        // With a task's menu open, Esc only closes it.
+        if self.task_menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        self.unpin();
+        // Leaving a text field doesn't bring the cursor's outline back.
+        if !self.mode.is_typing() {
+            self.show_cursor = true;
+        }
+        self.enter_mode(Mode::Normal, window, cx);
+    }
+
+    fn has_rows(&self) -> bool {
+        !self.visible().is_empty()
+    }
+
+    fn new_task(&mut self, above: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // A new task isn't done, so it would vanish from this view.
+        if self.filter == Filter::Done {
+            self.set_filter(Filter::All, window, cx);
+        }
+        self.new_task_index = match (self.has_rows(), above) {
+            (false, _) => 0,
+            (true, true) => self.cursor,
+            (true, false) => self.cursor + 1,
+        };
+        self.list_scroll.scroll_to_item(self.new_task_index);
+        self.enter_mode(Mode::New, window, cx);
+    }
+
+    fn move_task(&mut self, down: bool) {
+        if self.mode == Mode::New {
             let len = self.visible().len();
             let index = self.new_task_index.min(len);
-            self.new_task_index = if key == "j" {
+            self.new_task_index = if down {
                 (index + 1).min(len)
             } else {
                 index.saturating_sub(1)
             };
             self.reveal_swapped_row(index, self.new_task_index);
-            self.moved_at = Some(Instant::now());
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-
-        // Moves the selection (in Normal mode, the cursor's task) past its
-        // neighbour in the list.
-        if matches!(self.mode, Mode::Normal | Mode::Visual) && only_ctrl && matches!(key, "j" | "k")
-        {
-            let down = key == "j";
+        } else {
             let selection = self.selection();
             let neighbour = if down {
                 Some(selection.end).filter(|&n| n < self.visible().len())
@@ -68,76 +165,7 @@ impl TaskListView {
                 self.reveal_swapped_row(leading, neighbour);
                 self.shift_selection(down);
             }
-            self.moved_at = Some(Instant::now());
-            self.show_cursor = true;
-            cx.stop_propagation();
-            cx.notify();
-            return;
         }
-
-        if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
-            return;
-        }
-
-        // While typing, keys go to the text field; only Esc is ours.
-        if self.mode.is_typing() {
-            if key == "escape" {
-                self.enter_mode(Mode::Normal, window, cx);
-                cx.stop_propagation();
-            }
-            return;
-        }
-
-        let has_tasks = !self.visible().is_empty();
-        match (key, ks.modifiers.shift) {
-            ("j" | "down", false) => {
-                self.move_cursor(self.cursor + 1);
-                self.moved_at = Some(Instant::now());
-            }
-            ("k" | "up", false) => {
-                self.move_cursor(self.cursor.saturating_sub(1));
-                self.moved_at = Some(Instant::now());
-            }
-            ("g", false) => self.move_cursor(0),
-            ("g", true) => self.move_cursor(usize::MAX),
-            ("i" | "a", false) if has_tasks && self.mode == Mode::Normal => {
-                self.enter_mode(Mode::Edit, window, cx)
-            }
-            ("i", true) if has_tasks && self.mode == Mode::Normal => {
-                self.enter_mode(Mode::Edit, window, cx);
-                self.editor.update(cx, |editor, cx| editor.move_to(0, cx));
-            }
-            ("o", shift) => {
-                // A new task isn't done, so it would vanish from this view.
-                if self.filter == Filter::Done {
-                    self.set_filter(Filter::All, window, cx);
-                }
-                let has_tasks = !self.visible().is_empty();
-                self.new_task_index = match (has_tasks, shift) {
-                    (false, _) => 0,
-                    (true, true) => self.cursor,
-                    (true, false) => self.cursor + 1,
-                };
-                self.list_scroll.scroll_to_item(self.new_task_index);
-                self.enter_mode(Mode::New, window, cx);
-            }
-            ("v", _) if self.mode == Mode::Visual => self.enter_mode(Mode::Normal, window, cx),
-            ("v", _) if has_tasks => self.enter_mode(Mode::Visual, window, cx),
-            ("escape", _) => self.enter_mode(Mode::Normal, window, cx),
-            ("x" | "space" | "enter", false) if has_tasks => {
-                self.toggle_selection();
-                self.enter_mode(Mode::Normal, window, cx);
-            }
-            ("d", false) if has_tasks => {
-                self.delete_selection();
-                self.enter_mode(Mode::Normal, window, cx);
-            }
-            _ => return,
-        }
-        self.show_cursor = true;
-        // Mark the key as handled, so e.g. the `i` that switches to Edit mode
-        // isn't also typed into the editor.
-        cx.stop_propagation();
-        cx.notify();
+        self.moved_at = Some(Instant::now());
     }
 }

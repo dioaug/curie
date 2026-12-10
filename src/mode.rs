@@ -38,6 +38,16 @@ impl Mode {
     pub fn is_typing(self) -> bool {
         matches!(self, Mode::Edit | Mode::New)
     }
+
+    /// As the keymap's contexts spell it.
+    pub fn context_name(self) -> &'static str {
+        match self {
+            Mode::Normal => "normal",
+            Mode::Edit => "edit",
+            Mode::Visual => "visual",
+            Mode::New => "new",
+        }
+    }
 }
 
 /// The workspace's modes. While one is on, the workspace has the keys, and
@@ -68,6 +78,14 @@ impl WorkspaceMode {
         match self {
             WorkspaceMode::Command => text::PRIMARY,
             WorkspaceMode::Switch => surface::BASE,
+        }
+    }
+
+    /// As the keymap's contexts spell it.
+    pub fn context_name(self) -> &'static str {
+        match self {
+            WorkspaceMode::Command => "command",
+            WorkspaceMode::Switch => "switch",
         }
     }
 }

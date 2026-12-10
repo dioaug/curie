@@ -59,6 +59,8 @@ pub enum WorkspaceMode {
     Switch,
     /// A sidebar item's title is being edited.
     Edit,
+    /// A new sidebar item's title is being typed.
+    New,
 }
 
 impl WorkspaceMode {
@@ -67,6 +69,7 @@ impl WorkspaceMode {
             WorkspaceMode::Command => "COMMAND",
             WorkspaceMode::Switch => "SWITCH",
             WorkspaceMode::Edit => "EDIT",
+            WorkspaceMode::New => "NEW",
         }
     }
 
@@ -75,13 +78,14 @@ impl WorkspaceMode {
             WorkspaceMode::Command => colors::COMMAND_MODE,
             WorkspaceMode::Switch => colors::SWITCH_MODE,
             WorkspaceMode::Edit => colors::EDIT_MODE,
+            WorkspaceMode::New => colors::NEW_MODE,
         }
     }
 
     pub fn text_color(self) -> u32 {
         match self {
             WorkspaceMode::Command => text::PRIMARY,
-            WorkspaceMode::Switch | WorkspaceMode::Edit => surface::BASE,
+            WorkspaceMode::Switch | WorkspaceMode::Edit | WorkspaceMode::New => surface::BASE,
         }
     }
 
@@ -91,6 +95,7 @@ impl WorkspaceMode {
             WorkspaceMode::Command => "command",
             WorkspaceMode::Switch => "switch",
             WorkspaceMode::Edit => "edit",
+            WorkspaceMode::New => "new",
         }
     }
 }

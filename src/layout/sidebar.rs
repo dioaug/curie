@@ -7,8 +7,9 @@ use gpui::{
 };
 
 use super::main_content::ROOT_PADDING;
+use crate::components::checkbox::pending_square;
 use crate::components::tooltip::{Tooltip, TooltipDirection};
-use crate::theme::colors::{ACCENT, selection, surface, text};
+use crate::theme::colors::{ACCENT, NEW_MODE, selection, surface, text};
 
 const SIDEBAR_WIDTH: Pixels = px(320.);
 
@@ -44,30 +45,24 @@ fn compact_button_size() -> Pixels {
 
 /// `selected` is the open item. `cursor` is the item Switch mode's keys
 /// act on, while it has them. `compact` shows only the items' icons.
-/// `on_select` gets the index of a clicked item, and `on_edit` of a
-/// double-clicked one.
+/// `new_item` is an item being added: where it goes among `items`, and the
+/// editor for its title. `on_select` gets the index of a clicked item, and
+/// `on_edit` of a double-clicked one.
 pub fn sidebar(
     items: Vec<SidebarItem>,
     selected: usize,
     cursor: Option<usize>,
     compact: bool,
+    new_item: Option<(usize, AnyElement)>,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_edit: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
     let on_select = Rc::new(on_select);
     let on_edit = Rc::new(on_edit);
-    div()
-        .flex_none()
-        .w(sidebar_width(compact))
-        .h_full()
-        .p(ROOT_PADDING)
-        .flex()
-        .flex_col()
-        .gap_1()
-        .bg(rgb(surface::SIDEBAR))
-        .text_sm()
-        .text_color(rgb(text::SECONDARY))
-        .children(items.into_iter().enumerate().map(|(i, item)| {
+    let mut buttons: Vec<NavButton> = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| {
             nav_button(item.id, Some(item.icon), item.color, item.label)
                 .selected(i == selected)
                 .cursor(cursor == Some(i))
@@ -85,7 +80,27 @@ pub fn sidebar(
                         }
                     }
                 })
-        }))
+        })
+        .collect();
+    if let Some((index, editor)) = new_item {
+        let button = nav_button("new-item", None, Some(NEW_MODE), "")
+            .compact(compact)
+            .editor(Some(editor))
+            .pending(true);
+        buttons.insert(index.min(buttons.len()), button);
+    }
+    div()
+        .flex_none()
+        .w(sidebar_width(compact))
+        .h_full()
+        .p(ROOT_PADDING)
+        .flex()
+        .flex_col()
+        .gap_1()
+        .bg(rgb(surface::SIDEBAR))
+        .text_sm()
+        .text_color(rgb(text::SECONDARY))
+        .children(buttons)
 }
 
 /// A button with a label and, at its left, a box for an icon (an svg's asset
@@ -108,6 +123,7 @@ fn nav_button(
         focused: false,
         compact: false,
         editor: None,
+        pending: false,
         on_click: None,
     }
 }
@@ -125,6 +141,7 @@ struct NavButton {
     focused: bool,
     compact: bool,
     editor: Option<AnyElement>,
+    pending: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -158,6 +175,13 @@ impl NavButton {
     /// editor. A compact button floats out over the view at full width.
     fn editor(mut self, editor: Option<AnyElement>) -> Self {
         self.editor = editor;
+        self
+    }
+
+    /// An item not added yet: drawn with New mode's color, and a pulsing
+    /// square in place of its icon.
+    fn pending(mut self, pending: bool) -> Self {
+        self.pending = pending;
         self
     }
 
@@ -218,7 +242,9 @@ impl RenderOnce for NavButton {
                     cx.notify();
                 });
             })
-            .border_color(if self.cursor || editing {
+            .border_color(if self.pending {
+                rgb(NEW_MODE).into()
+            } else if self.cursor || editing {
                 rgb(ACCENT).into()
             } else if self.selected && !self.focused {
                 rgb(surface::BORDER_MUTED).into()
@@ -254,7 +280,8 @@ impl RenderOnce for NavButton {
                     .when_some(self.icon, |d, icon| {
                         // svgs don't inherit the text color.
                         d.child(svg().path(icon).size(ICON_SIZE).text_color(rgb(color)))
-                    }),
+                    })
+                    .when(self.pending, |d| d.child(pending_square(ICON_SIZE))),
             )
             .map(|d| match self.editor {
                 Some(editor) => d.child(

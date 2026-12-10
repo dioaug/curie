@@ -71,20 +71,23 @@ pub fn pending_checkbox(line_height: Pixels) -> impl IntoElement {
         check_box()
             .border_2()
             .border_color(rgba(surface::BORDER_STRONG << 8 | 0x66))
-            .child(
-                div()
-                    .size_2p5()
-                    .rounded_xs()
-                    .bg(rgb(colors::NEW_MODE))
-                    .with_animation(
-                        "adding-todo-pulse",
-                        Animation::new(Duration::from_millis(1500))
-                            .repeat()
-                            .with_easing(pulsating_between(0.2, 1.0)),
-                        |square, alpha| square.opacity(alpha),
-                    ),
-            ),
+            .child(pending_square(px(10.))),
     )
+}
+
+/// A square in New mode's color, pulsing: something being added.
+pub fn pending_square(size: Pixels) -> impl IntoElement {
+    div()
+        .size(size)
+        .rounded_xs()
+        .bg(rgb(colors::NEW_MODE))
+        .with_animation(
+            "adding-todo-pulse",
+            Animation::new(Duration::from_millis(1500))
+                .repeat()
+                .with_easing(pulsating_between(0.2, 1.0)),
+            |square, alpha| square.opacity(alpha),
+        )
 }
 
 fn check_mark(animate: bool) -> AnyElement {

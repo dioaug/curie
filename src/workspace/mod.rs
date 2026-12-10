@@ -6,12 +6,15 @@ use gpui::{
     Window, actions, div, prelude::*, px,
 };
 
-use crate::actions::{Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp};
+use crate::actions::{
+    Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
+};
 use crate::assets::PLACEHOLDER_ICON;
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::sidebar::{SidebarItem, sidebar};
 use crate::mode::WorkspaceMode;
+use crate::model::task::{Tasks, sample_tasks};
 use entry::{Entry, EntryView};
 use views::board::BoardView;
 use views::task_list::TaskListView;
@@ -31,12 +34,15 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     /// No commands exist yet.
     command_input: Entity<TextInput>,
-    /// Edits a sidebar item's title, in place.
+    /// Edits a sidebar item's title, in place, or a new one's.
     title_editor: Entity<TextInput>,
-    /// The entry whose title is edited, in Edit mode.
+    /// The entry whose title is edited, in Edit mode; in New mode, where the
+    /// new one goes.
     editing: usize,
-    /// Where Edit mode goes back to: Switch mode, if it began there.
+    /// Where Edit and New mode go back to: Switch mode, if they began there.
     after_edit: Option<WorkspaceMode>,
+    /// The next new entry's id.
+    next_id: u64,
     mode: Option<WorkspaceMode>,
     sidebar_selected: usize,
     sidebar_cursor: usize,
@@ -58,7 +64,7 @@ impl Workspace {
                 title: "Tasks".into(),
                 icon: PLACEHOLDER_ICON.into(),
                 color: None,
-                view: EntryView::Tasks(cx.new(|cx| TaskListView::new(window, cx))),
+                view: EntryView::Tasks(cx.new(|cx| TaskListView::new(sample_tasks(), window, cx))),
             },
             Entry {
                 id: 1,
@@ -71,6 +77,8 @@ impl Workspace {
         for entry in &entries {
             entry.view.set_title(entry.title.clone(), cx);
         }
+        window.focus(&entries[0].view.focus_handle(cx));
+        let next_id = entries.len() as u64;
 
         let _subscriptions = vec![
             cx.subscribe_in(
@@ -82,7 +90,7 @@ impl Workspace {
                 },
             ),
             cx.subscribe_in(&title_editor, window, |this, _, _: &Submit, window, cx| {
-                this.set_mode(this.after_edit, window, cx);
+                this.finish_title(window, cx);
             }),
             // However the keys leave (Esc, Enter, a click elsewhere), the mode
             // that had them ends.
@@ -91,10 +99,15 @@ impl Workspace {
                     this.mode_ended(cx);
                 }
             }),
-            cx.on_blur(&title_focus, window, |this, _, cx| {
-                if this.mode == Some(WorkspaceMode::Edit) {
-                    this.save_title(cx);
+            cx.on_blur(&title_focus, window, |this, window, cx| {
+                if this.typing_title() {
+                    let count = this.entries.len();
+                    this.save_title(window, cx);
                     this.mode_ended(cx);
+                    // The view the click went to is no longer open.
+                    if this.entries.len() > count {
+                        window.focus(&this.open_view().focus_handle(cx));
+                    }
                 }
             }),
             cx.on_blur(&focus_handle, window, |this, _, cx| {
@@ -117,6 +130,7 @@ impl Workspace {
             title_editor,
             editing: 0,
             after_edit: None,
+            next_id,
             mode: None,
             sidebar_selected: 0,
             sidebar_cursor: 0,
@@ -132,16 +146,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Leaving Edit mode, by any route, keeps the edit (like the task list).
-        if self.mode == Some(WorkspaceMode::Edit) {
-            self.save_title(cx);
+        // Leaving Edit or New mode, by any route, keeps what was typed.
+        if self.typing_title() {
+            self.save_title(window, cx);
         }
         // Set first: moving focus away from a mode's input calls `mode_ended`.
         self.mode = mode;
         match mode {
             Some(WorkspaceMode::Switch) => window.focus(&self.focus_handle),
             Some(WorkspaceMode::Command) => window.focus(&self.command_input.focus_handle(cx)),
-            Some(WorkspaceMode::Edit) => window.focus(&self.title_editor.focus_handle(cx)),
+            Some(WorkspaceMode::Edit | WorkspaceMode::New) => {
+                window.focus(&self.title_editor.focus_handle(cx))
+            }
             None => window.focus(&self.open_view().focus_handle(cx)),
         }
         self.tell_views(mode, cx);
@@ -188,15 +204,73 @@ impl Workspace {
         self.set_mode(Some(WorkspaceMode::Edit), window, cx);
     }
 
-    /// An empty title keeps the old one.
-    fn save_title(&mut self, cx: &mut Context<Self>) {
+    /// Starts adding an entry below the sidebar's cursor, or above it. It's
+    /// added once its title is typed: see `save_title`.
+    fn new_entry(&mut self, above: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.after_edit = self.mode.filter(|&mode| mode == WorkspaceMode::Switch);
+        self.editing = if above {
+            self.sidebar_cursor
+        } else {
+            self.sidebar_cursor + 1
+        };
+        self.title_editor.update(cx, |editor, cx| editor.clear(cx));
+        self.set_mode(Some(WorkspaceMode::New), window, cx);
+    }
+
+    fn typing_title(&self) -> bool {
+        matches!(self.mode, Some(WorkspaceMode::Edit | WorkspaceMode::New))
+    }
+
+    /// Enter and Esc go back to where Edit or New mode began; but a new entry
+    /// opens, and takes the keys.
+    fn finish_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.entries.len();
+        self.save_title(window, cx);
+        let mode = if self.entries.len() > count {
+            None
+        } else {
+            self.after_edit
+        };
+        // Already saved: `set_mode` would save it again.
+        self.mode = None;
+        self.set_mode(mode, window, cx);
+    }
+
+    /// An empty title keeps the old one, or adds nothing.
+    fn save_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.title_editor.read(cx).text().trim();
-        if !title.is_empty() {
-            let title: SharedString = title.to_owned().into();
+        if title.is_empty() {
+            return;
+        }
+        let title: SharedString = title.to_owned().into();
+        if self.mode == Some(WorkspaceMode::New) {
+            self.add_entry(title, window, cx);
+        } else {
             let entry = &mut self.entries[self.editing];
             entry.title = title.clone();
             entry.view.set_title(title, cx);
         }
+    }
+
+    /// A new, empty task list, at `editing`, opened.
+    fn add_entry(&mut self, title: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.editing.min(self.entries.len());
+        let view =
+            EntryView::Tasks(cx.new(|cx| TaskListView::new(Tasks::new(Vec::new()), window, cx)));
+        view.set_title(title.clone(), cx);
+        self.entries.insert(
+            index,
+            Entry {
+                id: self.next_id,
+                title,
+                icon: PLACEHOLDER_ICON.into(),
+                color: None,
+                view,
+            },
+        );
+        self.next_id += 1;
+        self.sidebar_selected = index;
+        self.sidebar_cursor = index;
     }
 
     /// Opens the sidebar's item `i`, which takes the keys: that ends Switch
@@ -226,12 +300,11 @@ impl Workspace {
     }
 
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = if self.mode == Some(WorkspaceMode::Edit) {
-            self.after_edit
+        if self.typing_title() {
+            self.finish_title(window, cx);
         } else {
-            None
-        };
-        self.set_mode(mode, window, cx);
+            self.set_mode(None, window, cx);
+        }
     }
 
     fn move_sidebar_cursor(&mut self, to: usize, cx: &mut Context<Self>) {
@@ -304,6 +377,12 @@ impl Render for Workspace {
                 this.title_editor
                     .update(cx, |editor, cx| editor.move_to(0, cx));
             }))
+            .on_action(
+                cx.listener(|this, _: &NewBelow, window, cx| this.new_entry(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &NewAbove, window, cx| this.new_entry(true, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &OpenEntry, window, cx| {
                 this.select_sidebar_item(this.sidebar_cursor, window, cx)
             }))
@@ -338,6 +417,8 @@ impl Render for Workspace {
                     self.sidebar_selected,
                     (self.mode == Some(WorkspaceMode::Switch)).then_some(self.sidebar_cursor),
                     self.sidebar_compact,
+                    (self.mode == Some(WorkspaceMode::New))
+                        .then(|| (self.editing, self.title_editor.clone().into_any_element())),
                     move |i, window, cx| {
                         on_select.update(cx, |this, cx| this.select_sidebar_item(i, window, cx))
                     },

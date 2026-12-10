@@ -3,15 +3,15 @@ use std::time::Instant;
 use gpui::{Action, App, Context, Div, KeyContext, Window, actions, prelude::*};
 
 use super::TaskListView;
-use crate::actions::{Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp};
+use crate::actions::{
+    Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
+};
 use crate::mode::Mode;
 use crate::model::task::Filter;
 
 actions!(
     task_list,
     [
-        NewTaskBelow,
-        NewTaskAbove,
         ToggleVisual,
         ToggleDone,
         Delete,
@@ -67,10 +67,10 @@ impl TaskListView {
                     this.editor.update(cx, |editor, cx| editor.move_to(0, cx));
                 }
             }))
-            .on_action(on::<NewTaskBelow>(cx, |this, window, cx| {
+            .on_action(on::<NewBelow>(cx, |this, window, cx| {
                 this.new_task(false, window, cx)
             }))
-            .on_action(on::<NewTaskAbove>(cx, |this, window, cx| {
+            .on_action(on::<NewAbove>(cx, |this, window, cx| {
                 this.new_task(true, window, cx)
             }))
             .on_action(on::<ToggleVisual>(cx, |this, window, cx| {

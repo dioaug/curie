@@ -27,15 +27,13 @@ use crate::layout::main_content::{
 };
 use crate::layout::mode_badge::mode_badge;
 use crate::mode::{Mode, WorkspaceMode};
-use crate::model::task::{Filter, Task, Tasks, sample_tasks};
+use crate::model::task::{Filter, Task, Tasks};
 use crate::theme::colors::{self, ACCENT, surface, text};
 use box_select::{BoxSelect, box_select_listeners};
 use drag::{Drag, DraggedTask, NoDragPreview};
 use task_item::{drag_preview, group_drag_preview, new_task_item, task_item, task_text};
 
-pub use keys::{
-    Delete, MoveTaskDown, MoveTaskUp, NewTaskAbove, NewTaskBelow, ToggleDone, ToggleVisual,
-};
+pub use keys::{Delete, MoveTaskDown, MoveTaskUp, ToggleDone, ToggleVisual};
 
 /// Hover group name for a task row; each row's delete button reacts only to
 /// hovering its own row (the nearest ancestor with this name).
@@ -96,7 +94,7 @@ pub struct TaskListView {
 }
 
 impl TaskListView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(tasks: Tasks, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let new_task_input = cx.new(|cx| TextInput::new("New task", cx).plain().wrap());
         let editor = cx.new(|cx| TextInput::new("Task", cx).plain().wrap());
@@ -147,12 +145,11 @@ impl TaskListView {
             }),
         ];
 
-        window.focus(&focus_handle);
         Self {
             focus_handle,
             new_task_input,
             editor,
-            tasks: sample_tasks(),
+            tasks,
             mode: Mode::Normal,
             filter: Filter::All,
             cursor: 0,

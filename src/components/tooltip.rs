@@ -10,6 +10,9 @@ use crate::theme::colors::text;
 
 const BACKGROUND: u32 = 0x202020;
 const BORDER_COLOR: u32 = 0x4d4d4d;
+/// How much of a theme color is mixed into the background, and the border.
+const TINT_BACKGROUND: f32 = 0.15;
+const TINT_BORDER: f32 = 0.45;
 
 const GAP_TO_ARROW_TIP: f32 = 4.;
 const GAP_WITHOUT_ARROW: f32 = 6.;
@@ -29,6 +32,40 @@ pub enum TooltipDirection {
     Right,
 }
 
+/// The tooltip's colors, as RGB.
+#[derive(Clone, Copy)]
+struct Theme {
+    background: u32,
+    border: u32,
+    text: u32,
+}
+
+impl Theme {
+    const DEFAULT: Theme = Theme {
+        background: BACKGROUND,
+        border: BORDER_COLOR,
+        text: text::PRIMARY,
+    };
+
+    /// Opaque, mixed into the default background: the arrow is drawn over the
+    /// bubble's border, which would show through a translucent one.
+    fn from_color(color: u32) -> Theme {
+        Theme {
+            background: mix(BACKGROUND, color, TINT_BACKGROUND),
+            border: mix(BACKGROUND, color, TINT_BORDER),
+            text: color,
+        }
+    }
+}
+
+/// `a` with `t` (0 to 1) of `b` mixed in, per RGB channel.
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    [16, 8, 0].into_iter().fold(0, |mixed, shift| {
+        let (a, b) = ((a >> shift & 0xff) as f32, (b >> shift & 0xff) as f32);
+        mixed | ((a + (b - a) * t).round() as u32) << shift
+    })
+}
+
 #[derive(IntoElement)]
 pub struct Tooltip {
     id: ElementId,
@@ -36,6 +73,7 @@ pub struct Tooltip {
     direction: TooltipDirection,
     open: bool,
     show_arrow: bool,
+    theme: Theme,
     /// The trigger: hovering these shows the tooltip.
     children: Vec<AnyElement>,
 }
@@ -48,6 +86,7 @@ impl Tooltip {
             direction: TooltipDirection::default(),
             open: false,
             show_arrow: true,
+            theme: Theme::DEFAULT,
             children: Vec::new(),
         }
     }
@@ -65,6 +104,13 @@ impl Tooltip {
 
     pub fn arrow(mut self, show: bool) -> Self {
         self.show_arrow = show;
+        self
+    }
+
+    /// Themes it with `color` (RGB): a background and border tinted with it,
+    /// and text in it.
+    pub fn color(mut self, color: u32) -> Self {
+        self.theme = Theme::from_color(color);
         self
     }
 }
@@ -102,9 +148,11 @@ impl RenderOnce for Tooltip {
                             .max_w(MAX_WIDTH)
                             // The arrow is positioned against the bubble.
                             .relative()
-                            .child(bubble(self.content))
+                            .child(bubble(self.content, self.theme))
                             // After the bubble, so it's drawn over its border.
-                            .when(self.show_arrow, |d| d.child(arrow(self.direction))),
+                            .when(self.show_arrow, |d| {
+                                d.child(arrow(self.direction, self.theme))
+                            }),
                     ),
                 ))
             })
@@ -148,7 +196,7 @@ fn placement(direction: TooltipDirection, show_arrow: bool) -> Div {
     }
 }
 
-fn bubble(content: AnyElement) -> Div {
+fn bubble(content: AnyElement, theme: Theme) -> Div {
     div()
         .px(px(8.))
         // The font sits high in its line: moved down 1px to look centered.
@@ -156,16 +204,16 @@ fn bubble(content: AnyElement) -> Div {
         .pb(px(3.))
         .rounded_md()
         .border_2()
-        .border_color(rgb(BORDER_COLOR))
-        .bg(rgb(BACKGROUND))
+        .border_color(rgb(theme.border))
+        .bg(rgb(theme.background))
         .shadow_md()
         .text_xs()
-        .text_color(rgb(text::PRIMARY))
+        .text_color(rgb(theme.text))
         .child(content)
 }
 
 /// Reaches into the bubble's border, to cover it where they join.
-fn arrow(direction: TooltipDirection) -> impl IntoElement {
+fn arrow(direction: TooltipDirection, theme: Theme) -> impl IntoElement {
     let (across, along) = (px(ARROW_BASE), px(ARROW_DEPTH + BORDER_WIDTH));
     let outside = px(-ARROW_DEPTH);
     let centered = |d: Div| match direction {
@@ -190,7 +238,7 @@ fn arrow(direction: TooltipDirection) -> impl IntoElement {
     div().absolute().map(centered).map(side).child(
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| paint_arrow(direction, bounds, window),
+            move |bounds, _, window, _| paint_arrow(direction, theme, bounds, window),
         )
         .size_full(),
     )
@@ -198,7 +246,12 @@ fn arrow(direction: TooltipDirection) -> impl IntoElement {
 
 /// Border over fill, as gpui draws the bubble's. Each is one shape, so they
 /// stay right if made translucent: overlapping shapes would show darker.
-fn paint_arrow(direction: TooltipDirection, bounds: Bounds<Pixels>, window: &mut Window) {
+fn paint_arrow(
+    direction: TooltipDirection,
+    theme: Theme,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
     let length = ARROW_DEPTH + BORDER_WIDTH;
     // Points are worked out for an arrow pointing up: `x` across its base,
     // `y` from its tip toward the bubble. Then turned to point at the trigger.
@@ -249,9 +302,21 @@ fn paint_arrow(direction: TooltipDirection, bounds: Bounds<Pixels>, window: &mut
         (center - ARROW_DEPTH, ARROW_DEPTH),
     ]);
     if let Ok(path) = fill {
-        window.paint_path(path, rgb(BACKGROUND));
+        window.paint_path(path, rgb(theme.background));
     }
     if let Ok(path) = border {
-        window.paint_path(path, rgb(BORDER_COLOR));
+        window.paint_path(path, rgb(theme.border));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mix_blends_each_channel() {
+        assert_eq!(mix(0x000000, 0xffffff, 0.), 0x000000);
+        assert_eq!(mix(0x000000, 0xffffff, 1.), 0xffffff);
+        assert_eq!(mix(0x204060, 0x406080, 0.5), 0x305070);
     }
 }

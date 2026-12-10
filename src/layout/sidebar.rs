@@ -106,7 +106,8 @@ pub fn sidebar(
 /// A button with a label and, at its left, a box for an icon (an svg's asset
 /// path; the box is empty without one). It fills its parent's width. Its text
 /// is Muted, white while hovered, selected or under the cursor. The icon and
-/// its box are tinted with `color`, or without one, the label's color.
+/// its box are tinted with `color`; without one, the accent while selected
+/// and its list has the keys, or else the label's color.
 fn nav_button(
     id: impl Into<ElementId>,
     icon: Option<SharedString>,
@@ -202,7 +203,11 @@ impl RenderOnce for NavButton {
         } else {
             text::MUTED
         };
-        let color = self.color.unwrap_or(text_color);
+        let color = match self.color {
+            Some(color) => color,
+            None if self.selected && self.focused => ACCENT,
+            None => text_color,
+        };
         let tooltip_id = ElementId::NamedChild(Box::new(self.id.clone()), "tooltip".into());
         let label = self.label.clone();
         let editing = self.editor.is_some();
@@ -311,11 +316,16 @@ impl RenderOnce for NavButton {
         } else if self.compact {
             // Compact hides the label, so it's shown on hover instead, and all
             // together in Switch mode.
-            Tooltip::new(tooltip_id, label)
+            let tooltip = Tooltip::new(tooltip_id, label)
                 .direction(TooltipDirection::Right)
-                .open(self.focused)
-                .child(button)
-                .into_any_element()
+                .arrow(false)
+                .open(self.focused);
+            let tooltip = if self.cursor {
+                tooltip.color(ACCENT)
+            } else {
+                tooltip
+            };
+            tooltip.child(button).into_any_element()
         } else {
             button.into_any_element()
         }

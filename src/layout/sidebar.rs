@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px, rgb, rgba, svg, transparent_black,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
+    Styled, Window, deferred, div, prelude::FluentBuilder, px, rgb, rgba, svg, transparent_black,
 };
 
 use super::main_content::ROOT_PADDING;
@@ -24,29 +24,38 @@ pub struct SidebarItem {
     pub icon: SharedString,
     /// See `nav_button`.
     pub color: Option<u32>,
+    /// Shown in place of the label while the title is edited.
+    pub editor: Option<AnyElement>,
 }
 
 /// The sidebar's width; `compact`, just wide enough for the icons.
 pub fn sidebar_width(compact: bool) -> Pixels {
     if compact {
-        // A nav button's icon box, padding and border, and the sidebar's padding.
-        ICON_BOX + PADDING * 2. + px(2.) * 2. + ROOT_PADDING * 2.
+        compact_button_size() + ROOT_PADDING * 2.
     } else {
         SIDEBAR_WIDTH
     }
 }
 
+/// A compact nav button is square: its icon box, padding and border.
+fn compact_button_size() -> Pixels {
+    ICON_BOX + PADDING * 2. + px(2.) * 2.
+}
+
 /// `selected` is the open item. `cursor` is the item Switch mode's keys
 /// act on, while it has them. `compact` shows only the items' icons.
-/// `on_select` gets the index of a clicked item.
+/// `on_select` gets the index of a clicked item, and `on_edit` of a
+/// double-clicked one.
 pub fn sidebar(
     items: Vec<SidebarItem>,
     selected: usize,
     cursor: Option<usize>,
     compact: bool,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+    on_edit: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
     let on_select = Rc::new(on_select);
+    let on_edit = Rc::new(on_edit);
     div()
         .flex_none()
         .w(sidebar_width(compact))
@@ -64,9 +73,17 @@ pub fn sidebar(
                 .cursor(cursor == Some(i))
                 .focused(cursor.is_some())
                 .compact(compact)
+                .editor(item.editor)
                 .on_click({
                     let on_select = on_select.clone();
-                    move |_, window, cx| on_select(i, window, cx)
+                    let on_edit = on_edit.clone();
+                    move |event, window, cx| {
+                        if event.click_count() == 2 {
+                            on_edit(i, window, cx)
+                        } else {
+                            on_select(i, window, cx)
+                        }
+                    }
                 })
         }))
 }
@@ -90,6 +107,7 @@ fn nav_button(
         cursor: false,
         focused: false,
         compact: false,
+        editor: None,
         on_click: None,
     }
 }
@@ -106,6 +124,7 @@ struct NavButton {
     cursor: bool,
     focused: bool,
     compact: bool,
+    editor: Option<AnyElement>,
     on_click: Option<ClickHandler>,
 }
 
@@ -135,6 +154,13 @@ impl NavButton {
         self
     }
 
+    /// Shows `editor` in place of the label, in a box like the task list's
+    /// editor. A compact button floats out over the view at full width.
+    fn editor(mut self, editor: Option<AnyElement>) -> Self {
+        self.editor = editor;
+        self
+    }
+
     fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(handler));
         self
@@ -155,6 +181,8 @@ impl RenderOnce for NavButton {
         let color = self.color.unwrap_or(text_color);
         let tooltip_id = ElementId::NamedChild(Box::new(self.id.clone()), "tooltip".into());
         let label = self.label.clone();
+        let editing = self.editor.is_some();
+        let compact_layout = self.compact && !editing;
         let button = div()
             .id(self.id)
             .flex()
@@ -162,7 +190,7 @@ impl RenderOnce for NavButton {
             .gap(px(12.))
             .p(PADDING)
             .map(|d| {
-                if self.compact {
+                if compact_layout {
                     d.justify_center()
                 } else {
                     d.pr(px(16.))
@@ -175,9 +203,14 @@ impl RenderOnce for NavButton {
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(text_color))
             // Already where it leads: nothing to click.
-            .when(!self.selected, |d| d.cursor_pointer())
-            .when_some(self.on_click, |d, handler| {
+            .when(!self.selected && !editing, |d| d.cursor_pointer())
+            // Clicks while editing are for the editor.
+            .when_some(self.on_click.filter(|_| !editing), |d, handler| {
                 d.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            // Keep focus in the editor when clicking around it.
+            .when(editing, |d| {
+                d.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             })
             .on_hover(move |is_hovered, _, cx| {
                 hovered.update(cx, |hovered, cx| {
@@ -185,7 +218,7 @@ impl RenderOnce for NavButton {
                     cx.notify();
                 });
             })
-            .border_color(if self.cursor {
+            .border_color(if self.cursor || editing {
                 rgb(ACCENT).into()
             } else if self.selected && !self.focused {
                 rgb(surface::BORDER_MUTED).into()
@@ -193,7 +226,9 @@ impl RenderOnce for NavButton {
                 transparent_black()
             })
             .map(|d| {
-                if self.selected {
+                if editing {
+                    d.bg(rgb(surface::SUNKEN))
+                } else if self.selected {
                     d.bg(rgba(if self.focused {
                         selection::BG
                     } else {
@@ -221,11 +256,34 @@ impl RenderOnce for NavButton {
                         d.child(svg().path(icon).size(ICON_SIZE).text_color(rgb(color)))
                     }),
             )
-            .when(!self.compact, |d| d.child(self.label));
+            .map(|d| match self.editor {
+                Some(editor) => d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(rgb(text::PRIMARY))
+                        .child(editor),
+                ),
+                None => d.when(!self.compact, |d| d.child(self.label)),
+            });
 
-        // Compact hides the label, so it's shown on hover instead, and all
-        // together in Switch mode.
-        if self.compact {
+        if self.compact && editing {
+            // The compact button's place stays, empty, under it.
+            div()
+                .relative()
+                .h(compact_button_size())
+                .child(deferred(
+                    button
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(SIDEBAR_WIDTH - ROOT_PADDING * 2.)
+                        .shadow_lg(),
+                ))
+                .into_any_element()
+        } else if self.compact {
+            // Compact hides the label, so it's shown on hover instead, and all
+            // together in Switch mode.
             Tooltip::new(tooltip_id, label)
                 .direction(TooltipDirection::Right)
                 .open(self.focused)

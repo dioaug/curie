@@ -6,7 +6,7 @@ use gpui::{
     actions, div, prelude::*, px,
 };
 
-use crate::actions::{Cancel, MoveDown, MoveToBottom, MoveToTop, MoveUp};
+use crate::actions::{Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp};
 use crate::assets::PLACEHOLDER_ICON;
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
@@ -31,6 +31,12 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     /// No commands exist yet.
     command_input: Entity<TextInput>,
+    /// Edits a sidebar item's title, in place.
+    title_editor: Entity<TextInput>,
+    /// The entry whose title is edited, in Edit mode.
+    editing: usize,
+    /// Where Edit mode goes back to: Switch mode, if it began there.
+    after_edit: Option<WorkspaceMode>,
     mode: Option<WorkspaceMode>,
     sidebar_selected: usize,
     sidebar_cursor: usize,
@@ -44,6 +50,8 @@ impl Workspace {
         let focus_handle = cx.focus_handle();
         let command_input = cx.new(|cx| TextInput::new("Type a command…", cx));
         let command_focus = command_input.focus_handle(cx);
+        let title_editor = cx.new(|cx| TextInput::new("Title", cx).plain());
+        let title_focus = title_editor.focus_handle(cx);
         let entries = vec![
             Entry {
                 id: 0,
@@ -70,10 +78,19 @@ impl Workspace {
                     this.set_mode(None, window, cx);
                 },
             ),
+            cx.subscribe_in(&title_editor, window, |this, _, _: &Submit, window, cx| {
+                this.set_mode(this.after_edit, window, cx);
+            }),
             // However the keys leave (Esc, Enter, a click elsewhere), the mode
             // that had them ends.
             cx.on_blur(&command_focus, window, |this, _, cx| {
                 if this.mode == Some(WorkspaceMode::Command) {
+                    this.mode_ended(cx);
+                }
+            }),
+            cx.on_blur(&title_focus, window, |this, _, cx| {
+                if this.mode == Some(WorkspaceMode::Edit) {
+                    this.save_title(cx);
                     this.mode_ended(cx);
                 }
             }),
@@ -94,6 +111,9 @@ impl Workspace {
         Self {
             focus_handle,
             command_input,
+            title_editor,
+            editing: 0,
+            after_edit: None,
             mode: None,
             sidebar_selected: 0,
             sidebar_cursor: 0,
@@ -109,14 +129,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Leaving Edit mode, by any route, keeps the edit (like the task list).
+        if self.mode == Some(WorkspaceMode::Edit) {
+            self.save_title(cx);
+        }
         // Set first: moving focus away from a mode's input calls `mode_ended`.
         self.mode = mode;
         match mode {
-            Some(WorkspaceMode::Switch) => {
-                self.sidebar_cursor = self.sidebar_selected;
-                window.focus(&self.focus_handle);
-            }
+            Some(WorkspaceMode::Switch) => window.focus(&self.focus_handle),
             Some(WorkspaceMode::Command) => window.focus(&self.command_input.focus_handle(cx)),
+            Some(WorkspaceMode::Edit) => window.focus(&self.title_editor.focus_handle(cx)),
             None => window.focus(&self.open_view().focus_handle(cx)),
         }
         self.tell_views(mode, cx);
@@ -141,6 +163,36 @@ impl Workspace {
         &self.entries[self.sidebar_selected].view
     }
 
+    /// Edits entry `i`'s title; `select_all` selects it, so typing replaces
+    /// it.
+    fn edit_entry(
+        &mut self,
+        i: usize,
+        select_all: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.after_edit = self.mode.filter(|&mode| mode == WorkspaceMode::Switch);
+        self.editing = i;
+        self.sidebar_cursor = i;
+        let title = self.entries[i].title.clone();
+        self.title_editor.update(cx, |editor, cx| {
+            editor.set_text(title, cx);
+            if select_all {
+                editor.select_all_text(cx);
+            }
+        });
+        self.set_mode(Some(WorkspaceMode::Edit), window, cx);
+    }
+
+    /// An empty title keeps the old one.
+    fn save_title(&mut self, cx: &mut Context<Self>) {
+        let title = self.title_editor.read(cx).text().trim();
+        if !title.is_empty() {
+            self.entries[self.editing].title = title.to_owned().into();
+        }
+    }
+
     /// Opens the sidebar's item `i`, which takes the keys: that ends Switch
     /// mode, its work done.
     fn select_sidebar_item(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -155,12 +207,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mode = if self.mode == Some(WorkspaceMode::Switch) {
-            None
+        if self.mode == Some(WorkspaceMode::Switch) {
+            self.set_mode(None, window, cx);
         } else {
-            Some(WorkspaceMode::Switch)
-        };
-        self.set_mode(mode, window, cx);
+            self.sidebar_cursor = self.sidebar_selected;
+            self.set_mode(Some(WorkspaceMode::Switch), window, cx);
+        }
     }
 
     fn command_mode(&mut self, _: &CommandMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -168,7 +220,12 @@ impl Workspace {
     }
 
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_mode(None, window, cx);
+        let mode = if self.mode == Some(WorkspaceMode::Edit) {
+            self.after_edit
+        } else {
+            None
+        };
+        self.set_mode(mode, window, cx);
     }
 
     fn move_sidebar_cursor(&mut self, to: usize, cx: &mut Context<Self>) {
@@ -233,6 +290,14 @@ impl Render for Workspace {
                     this.move_sidebar_cursor(usize::MAX, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &Edit, window, cx| {
+                this.edit_entry(this.sidebar_cursor, false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &EditAtStart, window, cx| {
+                this.edit_entry(this.sidebar_cursor, false, window, cx);
+                this.title_editor
+                    .update(cx, |editor, cx| editor.move_to(0, cx));
+            }))
             .on_action(cx.listener(|this, _: &OpenEntry, window, cx| {
                 this.select_sidebar_item(this.sidebar_cursor, window, cx)
             }))
@@ -246,24 +311,32 @@ impl Render for Workspace {
                 }),
             )
             .child({
-                let workspace = cx.entity();
+                let editing = (self.mode == Some(WorkspaceMode::Edit)).then_some(self.editing);
                 let items = self
                     .entries
                     .iter()
-                    .map(|entry| SidebarItem {
+                    .enumerate()
+                    .map(|(i, entry)| SidebarItem {
                         id: ("entry", entry.id).into(),
                         label: entry.title.clone(),
                         icon: entry.icon.clone(),
                         color: entry.color,
+                        editor: (editing == Some(i))
+                            .then(|| self.title_editor.clone().into_any_element()),
                     })
                     .collect();
+                let on_select = cx.entity();
+                let on_edit = cx.entity();
                 sidebar(
                     items,
                     self.sidebar_selected,
                     (self.mode == Some(WorkspaceMode::Switch)).then_some(self.sidebar_cursor),
                     self.sidebar_compact,
                     move |i, window, cx| {
-                        workspace.update(cx, |this, cx| this.select_sidebar_item(i, window, cx))
+                        on_select.update(cx, |this, cx| this.select_sidebar_item(i, window, cx))
+                    },
+                    move |i, window, cx| {
+                        on_edit.update(cx, |this, cx| this.edit_entry(i, true, window, cx))
                     },
                 )
             })

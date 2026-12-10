@@ -6,10 +6,9 @@
 
 use gpui::{App, KeyBinding};
 
-use crate::actions::{Cancel, MoveDown, MoveToBottom, MoveToTop, MoveUp};
+use crate::actions::{Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp};
 use crate::workspace::views::task_list::{
-    Delete, Edit, EditAtStart, MoveTaskDown, MoveTaskUp, NewTaskAbove, NewTaskBelow, ToggleDone,
-    ToggleVisual,
+    Delete, MoveTaskDown, MoveTaskUp, NewTaskAbove, NewTaskBelow, ToggleDone, ToggleVisual,
 };
 use crate::workspace::{CommandMode, OpenEntry, ToggleSwitchMode};
 
@@ -31,12 +30,16 @@ fn bindings() -> Vec<KeyBinding> {
             Some("Workspace && mode != switch && !TextInput"),
         ),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == command")),
+        KeyBinding::new("escape", Cancel, Some("Workspace && mode == edit")),
         KeyBinding::new("j", MoveDown, Some(SWITCH)),
         KeyBinding::new("down", MoveDown, Some(SWITCH)),
         KeyBinding::new("k", MoveUp, Some(SWITCH)),
         KeyBinding::new("up", MoveUp, Some(SWITCH)),
         KeyBinding::new("g", MoveToTop, Some(SWITCH)),
         KeyBinding::new("shift-g", MoveToBottom, Some(SWITCH)),
+        KeyBinding::new("i", Edit, Some(SWITCH)),
+        KeyBinding::new("a", Edit, Some(SWITCH)),
+        KeyBinding::new("shift-i", EditAtStart, Some(SWITCH)),
         KeyBinding::new("enter", OpenEntry, Some(SWITCH)),
         KeyBinding::new("space", OpenEntry, Some(SWITCH)),
         KeyBinding::new("escape", Cancel, Some(SWITCH)),
@@ -93,6 +96,8 @@ mod tests {
     const NEW: &[&str] = &["Workspace", "TaskList mode=new", "TextInput"];
     const SWITCH: &[&str] = &["Workspace mode=switch"];
     const COMMAND: &[&str] = &["Workspace mode=command", "TextInput"];
+    /// A sidebar item's title being edited.
+    const TITLE: &[&str] = &["Workspace mode=edit", "TextInput"];
     const BOARD: &[&str] = &["Workspace", "Board"];
 
     #[test]
@@ -100,21 +105,21 @@ mod tests {
         assert!(runs(":", NORMAL, &CommandMode));
         assert!(runs(":", VISUAL, &CommandMode));
         assert!(runs(":", BOARD, &CommandMode));
-        for contexts in [EDIT, NEW, SWITCH, COMMAND] {
+        for contexts in [EDIT, NEW, SWITCH, COMMAND, TITLE] {
             assert!(action_for(":", contexts).is_none());
         }
     }
 
     #[test]
     fn ctrl_s_toggles_switch_mode_anywhere() {
-        for contexts in [NORMAL, VISUAL, EDIT, NEW, SWITCH, COMMAND, BOARD] {
+        for contexts in [NORMAL, VISUAL, EDIT, NEW, SWITCH, COMMAND, TITLE, BOARD] {
             assert!(runs("ctrl-s", contexts, &ToggleSwitchMode));
         }
     }
 
     #[test]
     fn escape_cancels_wherever_a_mode_is_on() {
-        for contexts in [NORMAL, VISUAL, EDIT, NEW, SWITCH, COMMAND] {
+        for contexts in [NORMAL, VISUAL, EDIT, NEW, SWITCH, COMMAND, TITLE] {
             assert!(runs("escape", contexts, &Cancel));
         }
         assert!(action_for("escape", BOARD).is_none());
@@ -125,6 +130,7 @@ mod tests {
         for key in ["j", "g", "i", "o", "v", "x", "d", "space", "enter"] {
             assert!(action_for(key, EDIT).is_none(), "{key}");
             assert!(action_for(key, NEW).is_none(), "{key}");
+            assert!(action_for(key, TITLE).is_none(), "{key}");
         }
     }
 
@@ -143,10 +149,13 @@ mod tests {
     }
 
     #[test]
-    fn editing_starts_only_from_normal_mode() {
+    fn editing_starts_only_from_normal_or_switch_mode() {
         assert!(runs("i", NORMAL, &Edit));
         assert!(runs("shift-i", NORMAL, &EditAtStart));
         assert!(action_for("i", VISUAL).is_none());
+        assert!(runs("i", SWITCH, &Edit));
+        assert!(runs("a", SWITCH, &Edit));
+        assert!(runs("shift-i", SWITCH, &EditAtStart));
     }
 
     #[test]

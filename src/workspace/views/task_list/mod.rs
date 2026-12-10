@@ -34,8 +34,7 @@ use drag::{Drag, DraggedTask, NoDragPreview};
 use task_item::{drag_preview, group_drag_preview, new_task_item, task_item, task_text};
 
 pub use keys::{
-    Delete, Edit, EditAtStart, MoveTaskDown, MoveTaskUp, NewTaskAbove, NewTaskBelow, ToggleDone,
-    ToggleVisual,
+    Delete, MoveTaskDown, MoveTaskUp, NewTaskAbove, NewTaskBelow, ToggleDone, ToggleVisual,
 };
 
 /// Hover group name for a task row; each row's delete button reacts only to

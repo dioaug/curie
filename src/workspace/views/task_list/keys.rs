@@ -3,15 +3,13 @@ use std::time::Instant;
 use gpui::{Action, App, Context, Div, KeyContext, Window, actions, prelude::*};
 
 use super::TaskListView;
-use crate::actions::{Cancel, MoveDown, MoveToBottom, MoveToTop, MoveUp};
+use crate::actions::{Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp};
 use crate::mode::Mode;
 use crate::model::task::Filter;
 
 actions!(
     task_list,
     [
-        Edit,
-        EditAtStart,
         NewTaskBelow,
         NewTaskAbove,
         ToggleVisual,

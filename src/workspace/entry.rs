@@ -1,0 +1,51 @@
+use gpui::{AnyView, App, Entity, FocusHandle, Focusable, SharedString};
+
+use super::views::board::BoardView;
+use super::views::task_list::TaskListView;
+use crate::mode::WorkspaceMode;
+
+/// One of the sidebar's items. Its title, icon and color are the user's to
+/// pick, so they belong to it rather than to its kind of view.
+pub struct Entry {
+    pub id: u64,
+    pub title: SharedString,
+    /// An svg's asset path.
+    pub icon: SharedString,
+    pub color: Option<u32>,
+    pub view: EntryView,
+}
+
+pub enum EntryView {
+    Tasks(Entity<TaskListView>),
+    Board(Entity<BoardView>),
+}
+
+impl EntryView {
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            EntryView::Tasks(view) => view.focus_handle(cx),
+            EntryView::Board(view) => view.focus_handle(cx),
+        }
+    }
+
+    pub fn is_typing(&self, cx: &App) -> bool {
+        match self {
+            EntryView::Tasks(view) => view.read(cx).is_typing(),
+            EntryView::Board(view) => view.read(cx).is_typing(),
+        }
+    }
+
+    pub fn set_workspace_mode(&self, mode: Option<WorkspaceMode>, cx: &mut App) {
+        match self {
+            EntryView::Tasks(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),
+            EntryView::Board(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),
+        }
+    }
+
+    pub fn to_any_view(&self) -> AnyView {
+        match self {
+            EntryView::Tasks(view) => view.clone().into(),
+            EntryView::Board(view) => view.clone().into(),
+        }
+    }
+}

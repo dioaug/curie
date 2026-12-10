@@ -25,6 +25,7 @@ use crate::layout::main_content::{
     CONTENT_MAX_WIDTH, ROOT_PADDING, in_column, main_content, main_content_footer,
     main_content_header, main_content_wrapper,
 };
+use crate::layout::mode_badge::mode_badge;
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::task::{Filter, Task, Tasks, sample_tasks};
 use crate::theme::colors::{self, ACCENT, surface, text};
@@ -129,15 +130,10 @@ impl TaskListView {
                 this.mode = Mode::New;
                 cx.notify();
             }),
-            // Clicking outside a text field (on empty space) leaves Edit or
-            // New mode, keeping any edit.
-            cx.on_focus(&focus_handle, window, |this, _, cx| {
-                if this.mode.is_typing() {
-                    this.save_edit(cx);
-                    this.mode = Mode::Normal;
-                    cx.notify();
-                }
-            }),
+            // Clicking outside a text field leaves Edit or New mode, keeping
+            // any edit: on the view's empty space, or anywhere outside it.
+            cx.on_focus(&focus_handle, window, |this, _, cx| this.stop_typing(cx)),
+            cx.on_focus_out(&focus_handle, window, |this, _, _, cx| this.stop_typing(cx)),
         ];
 
         window.focus(&focus_handle);
@@ -204,15 +200,17 @@ impl TaskListView {
         self.mode.is_typing()
     }
 
-    /// Typing ends as the workspace takes the keys, keeping any edit, as
-    /// clicking outside the text field does.
     pub fn set_workspace_mode(&mut self, mode: Option<WorkspaceMode>, cx: &mut Context<Self>) {
-        if mode.is_some() && self.mode.is_typing() {
-            self.save_edit(cx);
-            self.mode = Mode::Normal;
-        }
         self.workspace_mode = mode;
         cx.notify();
+    }
+
+    fn stop_typing(&mut self, cx: &mut Context<Self>) {
+        if self.mode.is_typing() {
+            self.save_edit(cx);
+            self.mode = Mode::Normal;
+            cx.notify();
+        }
     }
 
     /// Emptying the text keeps the old text rather than deleting the task.
@@ -643,7 +641,7 @@ impl Render for TaskListView {
             .text_xl()
             .font_weight(FontWeight::BOLD)
             .px_2()
-            .child("Title");
+            .child("Tasks");
 
         let empty_hint = div()
             .flex()
@@ -671,23 +669,7 @@ impl Render for TaskListView {
                 }
             });
 
-        let (label, color, text_color) = match self.workspace_mode {
-            Some(mode) => (mode.label(), mode.color(), mode.text_color()),
-            None => (self.mode.label(), self.mode.color(), self.mode.text_color()),
-        };
-        let mode_indicator = div()
-            .px_2()
-            .h_6()
-            .flex()
-            .items_center()
-            .justify_center()
-            .pt(px(2.))
-            .rounded_md()
-            .bg(rgb(color))
-            .text_color(rgb(text_color))
-            .text_xs()
-            .font_weight(FontWeight::BOLD)
-            .child(label);
+        let mode_indicator = mode_badge(self.mode, self.workspace_mode);
         let filter_tabs = div()
             .flex()
             .text_xs()

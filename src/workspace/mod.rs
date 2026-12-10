@@ -1,3 +1,4 @@
+mod entry;
 pub mod views;
 
 use gpui::{
@@ -5,10 +6,13 @@ use gpui::{
     prelude::*, px,
 };
 
+use crate::assets::PLACEHOLDER_ICON;
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
-use crate::layout::sidebar::{SIDEBAR_ITEMS, sidebar};
+use crate::layout::sidebar::{SidebarItem, sidebar};
 use crate::mode::WorkspaceMode;
+use entry::{Entry, EntryView};
+use views::board::BoardView;
 use views::task_list::TaskListView;
 
 pub struct Workspace {
@@ -20,7 +24,7 @@ pub struct Workspace {
     sidebar_selected: usize,
     sidebar_cursor: usize,
     sidebar_compact: bool,
-    task_list: Entity<TaskListView>,
+    entries: Vec<Entry>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -29,7 +33,29 @@ impl Workspace {
         let focus_handle = cx.focus_handle();
         let command_input = cx.new(|cx| TextInput::new("Type a command…", cx));
         let command_focus = command_input.focus_handle(cx);
-        let task_list = cx.new(|cx| TaskListView::new(window, cx));
+        let entries = vec![
+            Entry {
+                id: 0,
+                title: "Tasks".into(),
+                icon: PLACEHOLDER_ICON.into(),
+                color: None,
+                view: EntryView::Tasks(cx.new(|cx| TaskListView::new(window, cx))),
+            },
+            Entry {
+                id: 1,
+                title: "Board".into(),
+                icon: PLACEHOLDER_ICON.into(),
+                color: None,
+                view: EntryView::Board(cx.new(BoardView::new)),
+            },
+            Entry {
+                id: 2,
+                title: "Board".into(),
+                icon: PLACEHOLDER_ICON.into(),
+                color: None,
+                view: EntryView::Board(cx.new(BoardView::new)),
+            },
+        ];
 
         let _subscriptions = vec![
             cx.subscribe_in(
@@ -56,7 +82,7 @@ impl Workspace {
             // lands here: outside Switch mode, the keys belong to the view.
             cx.on_focus(&focus_handle, window, |this, window, cx| {
                 if this.mode != Some(WorkspaceMode::Switch) {
-                    window.focus(&this.task_list.focus_handle(cx));
+                    window.focus(&this.open_view().focus_handle(cx));
                 }
             }),
         ];
@@ -68,7 +94,7 @@ impl Workspace {
             sidebar_selected: 0,
             sidebar_cursor: 0,
             sidebar_compact: true,
-            task_list,
+            entries,
             _subscriptions,
         }
     }
@@ -87,30 +113,36 @@ impl Workspace {
                 window.focus(&self.focus_handle);
             }
             Some(WorkspaceMode::Command) => window.focus(&self.command_input.focus_handle(cx)),
-            None => window.focus(&self.task_list.focus_handle(cx)),
+            None => window.focus(&self.open_view().focus_handle(cx)),
         }
-        self.task_list
-            .update(cx, |list, cx| list.set_workspace_mode(mode, cx));
+        self.tell_views(mode, cx);
         cx.notify();
     }
 
     /// For when the keys have already moved on.
     fn mode_ended(&mut self, cx: &mut Context<Self>) {
         self.mode = None;
-        self.task_list
-            .update(cx, |list, cx| list.set_workspace_mode(None, cx));
+        self.tell_views(None, cx);
         cx.notify();
     }
 
-    /// Opens the sidebar's item `i`, and moves Switch mode's cursor to it. Its
-    /// work done, Switch mode ends.
+    /// All of them, so one opened later doesn't show a mode that's over.
+    fn tell_views(&self, mode: Option<WorkspaceMode>, cx: &mut Context<Self>) {
+        for entry in &self.entries {
+            entry.view.set_workspace_mode(mode, cx);
+        }
+    }
+
+    fn open_view(&self) -> &EntryView {
+        &self.entries[self.sidebar_selected].view
+    }
+
+    /// Opens the sidebar's item `i`, which takes the keys: that ends Switch
+    /// mode, its work done.
     fn select_sidebar_item(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_selected = i;
         self.sidebar_cursor = i;
-        if self.mode == Some(WorkspaceMode::Switch) {
-            self.set_mode(None, window, cx);
-        }
-        cx.notify();
+        self.set_mode(None, window, cx);
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -135,7 +167,7 @@ impl Workspace {
 
         match self.mode {
             Some(WorkspaceMode::Switch) => {
-                let last = SIDEBAR_ITEMS.len() - 1;
+                let last = self.entries.len() - 1;
                 match (key, modifiers.shift) {
                     ("j" | "down", false) => {
                         self.sidebar_cursor = (self.sidebar_cursor + 1).min(last)
@@ -160,7 +192,7 @@ impl Workspace {
                 self.set_mode(None, window, cx);
             }
             None => {
-                if key != ":" || self.task_list.read(cx).is_typing() {
+                if key != ":" || self.open_view().is_typing(cx) {
                     return;
                 }
                 self.set_mode(Some(WorkspaceMode::Command), window, cx);
@@ -214,7 +246,18 @@ impl Render for Workspace {
             )
             .child({
                 let workspace = cx.entity();
+                let items = self
+                    .entries
+                    .iter()
+                    .map(|entry| SidebarItem {
+                        id: ("entry", entry.id).into(),
+                        label: entry.title.clone(),
+                        icon: entry.icon.clone(),
+                        color: entry.color,
+                    })
+                    .collect();
                 sidebar(
+                    items,
                     self.sidebar_selected,
                     (self.mode == Some(WorkspaceMode::Switch)).then_some(self.sidebar_cursor),
                     self.sidebar_compact,
@@ -223,7 +266,7 @@ impl Render for Workspace {
                     },
                 )
             })
-            .child(self.task_list.clone())
+            .child(self.open_view().to_any_view())
             // Last child, so it paints (and takes clicks) above everything else.
             .when(self.mode == Some(WorkspaceMode::Command), |d| {
                 d.child(command_area)

@@ -7,9 +7,8 @@ use gpui::{
 };
 
 use super::main_content::ROOT_PADDING;
-use crate::assets::PLACEHOLDER_ICON;
 use crate::components::tooltip::{Tooltip, TooltipDirection};
-use crate::theme::colors::{ACCENT, DANGER, NEW_MODE, VISUAL_MODE, selection, surface, text};
+use crate::theme::colors::{ACCENT, selection, surface, text};
 
 const SIDEBAR_WIDTH: Pixels = px(320.);
 
@@ -18,13 +17,14 @@ const ICON_SIZE: Pixels = px(16.);
 /// Around the icon box.
 const PADDING: Pixels = px(8.);
 
-/// The sidebar's items: a label, and its icon's color (see `nav_button`).
-pub const SIDEBAR_ITEMS: [(&str, Option<u32>); 4] = [
-    ("Item1", None),
-    ("Item2", Some(VISUAL_MODE)),
-    ("Item3", Some(NEW_MODE)),
-    ("Item4", Some(DANGER)),
-];
+pub struct SidebarItem {
+    pub id: ElementId,
+    pub label: SharedString,
+    /// An svg's asset path.
+    pub icon: SharedString,
+    /// See `nav_button`.
+    pub color: Option<u32>,
+}
 
 /// The sidebar's width; `compact`, just wide enough for the icons.
 pub fn sidebar_width(compact: bool) -> Pixels {
@@ -40,6 +40,7 @@ pub fn sidebar_width(compact: bool) -> Pixels {
 /// act on, while it has them. `compact` shows only the items' icons.
 /// `on_select` gets the index of a clicked item.
 pub fn sidebar(
+    items: Vec<SidebarItem>,
     selected: usize,
     cursor: Option<usize>,
     compact: bool,
@@ -57,22 +58,17 @@ pub fn sidebar(
         .bg(rgb(surface::SIDEBAR))
         .text_sm()
         .text_color(rgb(text::SECONDARY))
-        .children(
-            SIDEBAR_ITEMS
-                .iter()
-                .enumerate()
-                .map(|(i, &(label, color))| {
-                    nav_button(label, Some(PLACEHOLDER_ICON.into()), color, label)
-                        .selected(i == selected)
-                        .cursor(cursor == Some(i))
-                        .focused(cursor.is_some())
-                        .compact(compact)
-                        .on_click({
-                            let on_select = on_select.clone();
-                            move |_, window, cx| on_select(i, window, cx)
-                        })
-                }),
-        )
+        .children(items.into_iter().enumerate().map(|(i, item)| {
+            nav_button(item.id, Some(item.icon), item.color, item.label)
+                .selected(i == selected)
+                .cursor(cursor == Some(i))
+                .focused(cursor.is_some())
+                .compact(compact)
+                .on_click({
+                    let on_select = on_select.clone();
+                    move |_, window, cx| on_select(i, window, cx)
+                })
+        }))
 }
 
 /// A button with a label and, at its left, a box for an icon (an svg's asset

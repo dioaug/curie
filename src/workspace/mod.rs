@@ -1,9 +1,11 @@
+mod command_input;
+mod command_list;
 mod entry;
 pub mod views;
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, KeyContext, MouseButton, SharedString, Subscription,
-    Window, actions, div, prelude::*, px,
+    BoxShadow, Context, Entity, FocusHandle, Focusable, KeyContext, MouseButton, SharedString,
+    Subscription, Window, actions, div, hsla, point, prelude::*, px, rgba,
 };
 
 use crate::actions::{
@@ -14,7 +16,10 @@ use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::sidebar::{SidebarItem, sidebar};
 use crate::mode::WorkspaceMode;
+use crate::model::command::{Command, sample_commands};
 use crate::model::task::{Tasks, sample_tasks};
+use command_input::{CommandInput, Dismiss};
+use command_list::command_list;
 use entry::{Entry, EntryView};
 use views::board::BoardView;
 use views::task_list::TaskListView;
@@ -32,8 +37,8 @@ actions!(
 pub struct Workspace {
     /// Has the keys in Switch mode.
     focus_handle: FocusHandle,
-    /// No commands exist yet.
-    command_input: Entity<TextInput>,
+    command_input: Entity<CommandInput>,
+    commands: Vec<Command>,
     /// Edits a sidebar item's title, in place, or a new one's.
     title_editor: Entity<TextInput>,
     /// The entry whose title is edited, in Edit mode; in New mode, where the
@@ -54,7 +59,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        let command_input = cx.new(|cx| TextInput::new("Type a command…", cx));
+        let command_input = cx.new(CommandInput::new);
         let command_focus = command_input.focus_handle(cx);
         let title_editor = cx.new(|cx| TextInput::new("Title", cx).plain());
         let title_focus = title_editor.focus_handle(cx);
@@ -81,11 +86,13 @@ impl Workspace {
         let next_id = entries.len() as u64;
 
         let _subscriptions = vec![
+            cx.subscribe_in(&command_input, window, |this, _, _: &Submit, window, cx| {
+                this.set_mode(None, window, cx);
+            }),
             cx.subscribe_in(
                 &command_input,
                 window,
-                |this, input, _: &Submit, window, cx| {
-                    input.update(cx, |input, cx| input.clear(cx));
+                |this, _, _: &Dismiss, window, cx| {
                     this.set_mode(None, window, cx);
                 },
             ),
@@ -127,6 +134,7 @@ impl Workspace {
         Self {
             focus_handle,
             command_input,
+            commands: sample_commands(),
             title_editor,
             editing: 0,
             after_edit: None,
@@ -296,6 +304,7 @@ impl Workspace {
     }
 
     fn command_mode(&mut self, _: &CommandMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.command_input.update(cx, |input, cx| input.reset(cx));
         self.set_mode(Some(WorkspaceMode::Command), window, cx);
     }
 
@@ -324,13 +333,23 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Clicking outside the input leaves Command mode and hides it.
+        // The first is the one Enter will run, once commands run.
+        let commands = command_list(&self.commands, Some(0));
         let command_area = div()
             .absolute()
             .top_0()
             .bottom_0()
             .left_0()
             .right_0()
+            // Black at 20%, over the whole window.
+            .bg(rgba(0x00000033))
+            // Keeps the pointer from what's under it.
+            .occlude()
+            // Clicking outside the panel leaves Command mode and hides it.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.set_mode(None, window, cx)),
+            )
             .p_4()
             .flex()
             .items_center()
@@ -343,11 +362,34 @@ impl Render for Workspace {
                     .max_h(px(530.))
                     .p_4()
                     .py_0()
+                    // Not a block: there, the panel's `max_h_full` is ignored
+                    // and it grows past the bottom with its list.
+                    .flex()
+                    .flex_col()
                     .child(
                         div()
-                            .rounded_lg()
-                            .shadow_lg()
-                            .child(self.command_input.clone()),
+                            .w_full()
+                            .max_h_full()
+                            .flex()
+                            .flex_col()
+                            .p_0p5()
+                            .rounded_xl()
+                            // Black at 80%.
+                            .bg(rgba(0x000000cc))
+                            .shadow(vec![BoxShadow {
+                                color: hsla(0., 0., 0., 0.7),
+                                offset: point(px(0.), px(8.)),
+                                blur_radius: px(20.),
+                                spread_radius: px(-6.),
+                            }])
+                            // Keeps the focus in the input, so clicking the
+                            // panel doesn't end Command mode.
+                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })
+                            .child(self.command_input.clone())
+                            .child(commands),
                     ),
             );
 

@@ -59,6 +59,7 @@ pub struct ScrollArea {
     visibility: ScrollbarVisibility,
     revealed_at: Option<Instant>,
     fade: Option<Hsla>,
+    scrollbar_padding: Option<Pixels>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
 }
@@ -71,6 +72,7 @@ impl ScrollArea {
             visibility: ScrollbarVisibility::default(),
             revealed_at: None,
             fade: None,
+            scrollbar_padding: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
         }
@@ -101,6 +103,13 @@ impl ScrollArea {
     /// can't fade the content itself, so this paints over it.)
     pub fn fade_edges(mut self, background: impl Into<Hsla>) -> Self {
         self.fade = Some(background.into());
+        self
+    }
+
+    /// The right padding while the content overflows, in place of the one
+    /// styled: room for the scrollbar, only when there is one.
+    pub fn scrollbar_padding(mut self, padding: Pixels) -> Self {
+        self.scrollbar_padding = Some(padding);
         self
     }
 }
@@ -308,6 +317,11 @@ impl RenderOnce for ScrollArea {
             // Fills the outer box, which has the caller's size.
             .flex_1()
             .min_h(px(0.))
+            .when_some(
+                self.scrollbar_padding
+                    .filter(|_| handle.max_offset().height > px(0.)),
+                |d, padding| d.pr(padding),
+            )
             // Before gpui's own scrolling, so it hears attempts past either end.
             .on_scroll_wheel({
                 let state = state.clone();

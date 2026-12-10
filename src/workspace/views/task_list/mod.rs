@@ -138,10 +138,14 @@ impl TaskListView {
             // any edit: on the view's empty space, or anywhere outside it.
             cx.on_focus(&focus_handle, window, |this, _, cx| this.stop_typing(cx)),
             // It closes a task's menu too: the workspace's keys (ctrl+s, `:`)
-            // take the focus away without this view hearing them.
-            cx.on_focus_out(&focus_handle, window, |this, _, _, cx| {
-                this.task_menu = None;
-                this.stop_typing(cx);
+            // take the focus away without this view hearing them. Not when the
+            // window is deactivated, which gpui reports as focus leaving: the
+            // keys come back to the same place.
+            cx.on_focus_out(&focus_handle, window, |this, _, window, cx| {
+                if window.is_window_active() {
+                    this.task_menu = None;
+                    this.stop_typing(cx);
+                }
             }),
         ];
 

@@ -100,14 +100,15 @@ impl Workspace {
                 this.finish_title(window, cx);
             }),
             // However the keys leave (Esc, Enter, a click elsewhere), the mode
-            // that had them ends.
-            cx.on_blur(&command_focus, window, |this, _, cx| {
-                if this.mode == Some(WorkspaceMode::Command) {
+            // that had them ends; but not when the window is deactivated,
+            // which gpui reports as a blur too: the keys come back to it.
+            cx.on_blur(&command_focus, window, |this, window, cx| {
+                if window.is_window_active() && this.mode == Some(WorkspaceMode::Command) {
                     this.mode_ended(cx);
                 }
             }),
             cx.on_blur(&title_focus, window, |this, window, cx| {
-                if this.typing_title() {
+                if window.is_window_active() && this.typing_title() {
                     let count = this.entries.len();
                     this.save_title(window, cx);
                     this.mode_ended(cx);
@@ -117,8 +118,8 @@ impl Workspace {
                     }
                 }
             }),
-            cx.on_blur(&focus_handle, window, |this, _, cx| {
-                if this.mode == Some(WorkspaceMode::Switch) {
+            cx.on_blur(&focus_handle, window, |this, window, cx| {
+                if window.is_window_active() && this.mode == Some(WorkspaceMode::Switch) {
                     this.mode_ended(cx);
                 }
             }),

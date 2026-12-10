@@ -1,6 +1,5 @@
+use std::ops::{Index, IndexMut};
 use std::time::Instant;
-
-use crate::components::checkbox::CHECK_DURATION;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
@@ -11,14 +10,6 @@ pub enum Filter {
 
 impl Filter {
     pub const ALL: [Filter; 3] = [Filter::All, Filter::InProgress, Filter::Done];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Filter::All => "All",
-            Filter::InProgress => "In Progress",
-            Filter::Done => "Done",
-        }
-    }
 
     pub fn matches(self, task: &Task) -> bool {
         match self {
@@ -31,7 +22,8 @@ impl Filter {
 
 pub struct Task {
     pub text: String,
-    pub done: bool,
+    // Private so `completed_at` can't fall out of step with it.
+    done: bool,
     completed_at: Option<Instant>,
 }
 
@@ -44,9 +36,18 @@ impl Task {
         }
     }
 
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+
+    /// `None` while it isn't done, and for tasks that started out done.
+    pub fn completed_at(&self) -> Option<Instant> {
+        self.completed_at
+    }
+
     pub fn set_done(&mut self, done: bool) {
-        if done && !self.done {
-            self.completed_at = Some(Instant::now());
+        if done != self.done {
+            self.completed_at = done.then(Instant::now);
         }
         self.done = done;
     }
@@ -54,17 +55,90 @@ impl Task {
     pub fn toggle_done(&mut self) {
         self.set_done(!self.done);
     }
+}
 
-    /// Completed recently enough that its checkmark is still drawing in.
-    pub fn just_completed(&self) -> bool {
-        self.done
-            && self
-                .completed_at
-                .is_some_and(|at| at.elapsed() < CHECK_DURATION)
+pub struct Tasks {
+    tasks: Vec<Task>,
+}
+
+impl Tasks {
+    pub fn new(tasks: Vec<Task>) -> Self {
+        Self { tasks }
+    }
+
+    pub fn len(&self) -> usize {
+        self.tasks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
+    pub fn get_mut(&mut self, index: usize) -> Option<&mut Task> {
+        self.tasks.get_mut(index)
+    }
+
+    pub fn count(&self, filter: Filter) -> usize {
+        self.tasks
+            .iter()
+            .filter(|task| filter.matches(task))
+            .count()
+    }
+
+    pub fn insert(&mut self, index: usize, text: impl Into<String>) {
+        self.tasks.insert(index, Task::new(text));
+    }
+
+    /// `indices` can be in any order: removing from the back first keeps the
+    /// rest pointing at the same tasks.
+    pub fn remove(&mut self, indices: &[usize]) {
+        let mut indices = indices.to_vec();
+        indices.sort_unstable();
+        indices.dedup();
+        for i in indices.into_iter().rev() {
+            self.tasks.remove(i);
+        }
+    }
+
+    /// The tasks between shift by one to make room, so moving down lands
+    /// after the task that was at `to`, and moving up before it.
+    pub fn move_to(&mut self, from: usize, to: usize) {
+        let task = self.tasks.remove(from);
+        self.tasks.insert(to, task);
+    }
+
+    /// Moves each task in `slots` (ascending indexes) to the next slot, and
+    /// the last to the first; or the other way unless `down`. Tasks outside
+    /// `slots` stay put, so a filtered list's rows can move past each other
+    /// around the hidden tasks between them.
+    pub fn rotate(&mut self, slots: &[usize], down: bool) {
+        if down {
+            for pair in slots.windows(2).rev() {
+                self.tasks.swap(pair[0], pair[1]);
+            }
+        } else {
+            for pair in slots.windows(2) {
+                self.tasks.swap(pair[0], pair[1]);
+            }
+        }
     }
 }
 
-pub fn sample_tasks() -> Vec<Task> {
+impl Index<usize> for Tasks {
+    type Output = Task;
+
+    fn index(&self, index: usize) -> &Task {
+        &self.tasks[index]
+    }
+}
+
+impl IndexMut<usize> for Tasks {
+    fn index_mut(&mut self, index: usize) -> &mut Task {
+        &mut self.tasks[index]
+    }
+}
+
+pub fn sample_tasks() -> Tasks {
     const TEXTS: [&str; 30] = [
         "Lorem ipsum dolor sit amet",
         "Consectetur adipiscing elit",
@@ -97,12 +171,107 @@ pub fn sample_tasks() -> Vec<Task> {
         "In hac habitasse platea dictumst",
         "Fusce convallis, mauris imperdiet gravida bibendum",
     ];
-    TEXTS
+    let tasks = TEXTS
         .iter()
         .enumerate()
         .map(|(i, text)| Task {
             done: i % 3 == 2,
             ..Task::new(*text)
         })
-        .collect()
+        .collect();
+    Tasks::new(tasks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tasks(texts: &[&str]) -> Tasks {
+        Tasks::new(texts.iter().map(|&text| Task::new(text)).collect())
+    }
+
+    fn texts(tasks: &Tasks) -> Vec<&str> {
+        tasks.tasks.iter().map(|task| task.text.as_str()).collect()
+    }
+
+    #[test]
+    fn insert_puts_the_task_at_the_index() {
+        let mut list = tasks(&["a", "b"]);
+        list.insert(1, "new");
+        list.insert(3, "last");
+        assert_eq!(texts(&list), ["a", "new", "b", "last"]);
+    }
+
+    #[test]
+    fn remove_takes_indices_in_any_order() {
+        let mut list = tasks(&["a", "b", "c", "d", "e"]);
+        list.remove(&[3, 0, 3, 1]);
+        assert_eq!(texts(&list), ["c", "e"]);
+    }
+
+    #[test]
+    fn move_to_down_lands_after_the_target() {
+        let mut list = tasks(&["a", "b", "c", "d"]);
+        list.move_to(0, 2);
+        assert_eq!(texts(&list), ["b", "c", "a", "d"]);
+    }
+
+    #[test]
+    fn move_to_up_lands_before_the_target() {
+        let mut list = tasks(&["a", "b", "c", "d"]);
+        list.move_to(3, 1);
+        assert_eq!(texts(&list), ["a", "d", "b", "c"]);
+    }
+
+    #[test]
+    fn rotate_down_moves_a_group_past_its_neighbour() {
+        // "b" and "c" are selected, "d" is the next row.
+        let mut list = tasks(&["a", "b", "c", "d"]);
+        list.rotate(&[1, 2, 3], true);
+        assert_eq!(texts(&list), ["a", "d", "b", "c"]);
+    }
+
+    #[test]
+    fn rotate_up_moves_a_group_past_its_neighbour() {
+        // "c" and "d" are selected, "b" is the row before.
+        let mut list = tasks(&["a", "b", "c", "d"]);
+        list.rotate(&[1, 2, 3], false);
+        assert_eq!(texts(&list), ["a", "c", "d", "b"]);
+    }
+
+    #[test]
+    fn rotate_leaves_hidden_tasks_in_place() {
+        // A filter hides "x" and "y": only slots 0, 2 and 4 are rows.
+        let mut list = tasks(&["a", "x", "b", "y", "c"]);
+        list.rotate(&[0, 2, 4], true);
+        assert_eq!(texts(&list), ["c", "x", "a", "y", "b"]);
+        list.rotate(&[0, 2, 4], false);
+        assert_eq!(texts(&list), ["a", "x", "b", "y", "c"]);
+    }
+
+    #[test]
+    fn completed_at_follows_done() {
+        let mut task = Task::new("a");
+        assert!(task.completed_at().is_none());
+        task.set_done(true);
+        let at = task.completed_at();
+        assert!(task.is_done() && at.is_some());
+        task.set_done(true);
+        assert_eq!(
+            task.completed_at(),
+            at,
+            "marking it done again keeps the time"
+        );
+        task.toggle_done();
+        assert!(!task.is_done() && task.completed_at().is_none());
+    }
+
+    #[test]
+    fn count_follows_the_filter() {
+        let mut list = tasks(&["a", "b", "c"]);
+        list[1].set_done(true);
+        assert_eq!(list.count(Filter::All), 3);
+        assert_eq!(list.count(Filter::InProgress), 2);
+        assert_eq!(list.count(Filter::Done), 1);
+    }
 }

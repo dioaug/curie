@@ -45,7 +45,7 @@ impl TaskListView {
                             this.enter_mode(Mode::Normal, window, cx);
                         }
                         this.unpin();
-                        this.tasks.remove(i);
+                        this.tasks.remove(&[i]);
                         this.clamp_cursor();
                         cx.notify();
                     })),

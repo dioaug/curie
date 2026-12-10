@@ -16,7 +16,7 @@ use gpui::{
 
 use crate::assets::ELLIPSIS_ICON;
 use crate::components::button::{ButtonCommon, ButtonSize};
-use crate::components::checkbox::checkbox;
+use crate::components::checkbox::{CHECK_DURATION, checkbox};
 use crate::components::icon_button::IconButton;
 use crate::components::key_hint::key_hint;
 use crate::components::scroll_area::{ScrollArea, ScrollbarVisibility, scroll_y};
@@ -28,7 +28,7 @@ use crate::layout::main_content::{
 };
 use crate::layout::sidebar::sidebar;
 use crate::mode::Mode;
-use crate::model::task::{Filter, Task, sample_tasks};
+use crate::model::task::{Filter, Task, Tasks, sample_tasks};
 use crate::theme::colors::{self, ACCENT, surface, text};
 use box_select::{BoxSelect, box_select_listeners};
 use drag::{Drag, DraggedTask, NoDragPreview};
@@ -51,7 +51,7 @@ pub struct TaskListView {
     command_input: Entity<TextInput>,
     /// The in-place editor shown in the cursor's row (Edit mode).
     editor: Entity<TextInput>,
-    tasks: Vec<Task>,
+    tasks: Tasks,
     mode: Mode,
     filter: Filter,
     /// `cursor`, `visual_anchor` and `new_task_index` are positions in the
@@ -119,7 +119,7 @@ impl TaskListView {
                     let index = visible.get(position).copied().unwrap_or_else(|| {
                         visible.last().map_or(this.tasks.len(), |&last| last + 1)
                     });
-                    this.tasks.insert(index, Task::new(text));
+                    this.tasks.insert(index, text);
                     this.cursor = position;
                     // The next one goes below this one, like Vim's o/O.
                     this.new_task_index = position + 1;
@@ -457,7 +457,7 @@ impl Render for TaskListView {
             // being edited, which ignores them (they're for the editor).
             let checkbox = div()
                 .id(("checkbox", i))
-                .child(checkbox(task.done, task.just_completed(), line_height))
+                .child(checkbox(task.is_done(), just_completed(task), line_height))
                 .when(editing, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -468,7 +468,7 @@ impl Render for TaskListView {
             let label = if editing {
                 self.editor.clone().into_any_element()
             } else {
-                task_text(task.text.clone(), task.done).into_any_element()
+                task_text(task.text.clone(), task.is_done()).into_any_element()
             };
 
             let menu_open = self.task_menu == Some(i);
@@ -764,14 +764,10 @@ impl Render for TaskListView {
             .children(Filter::ALL.map(|filter| {
                 let active = filter == self.filter;
                 let hovered = self.hovered_filter == Some(filter);
-                let count = self
-                    .tasks
-                    .iter()
-                    .filter(|task| filter.matches(task))
-                    .count();
+                let count = self.tasks.count(filter);
                 // The mode indicator's box, so the two match.
                 div()
-                    .id(filter.label())
+                    .id(filter_label(filter))
                     .px_2()
                     .h_6()
                     .flex()
@@ -798,7 +794,7 @@ impl Render for TaskListView {
                         cx.listener(move |this, _, window, cx| this.set_filter(filter, window, cx)),
                     )
                     .gap_1()
-                    .child(filter.label())
+                    .child(filter_label(filter))
                     .child(
                         div()
                             .text_color(rgb(text::SECONDARY))
@@ -889,5 +885,19 @@ impl Render for TaskListView {
             })
             // Last child, so it paints (and takes clicks) above everything else.
             .when(self.mode == Mode::Command, |d| d.child(command_area))
+    }
+}
+
+/// Completed recently enough that its checkmark is still drawing in.
+fn just_completed(task: &Task) -> bool {
+    task.completed_at()
+        .is_some_and(|at| at.elapsed() < CHECK_DURATION)
+}
+
+fn filter_label(filter: Filter) -> &'static str {
+    match filter {
+        Filter::All => "All",
+        Filter::InProgress => "In Progress",
+        Filter::Done => "Done",
     }
 }

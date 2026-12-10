@@ -176,11 +176,9 @@ impl TaskListView {
         if to == from || (to > from && y < middle) || (to < from && y > middle) {
             return;
         }
-        // Removing first shifts the tasks after `dragged`, so inserting at
-        // `task` lands after it when moving down and before it when moving up.
+        // Takes the place of the row under the pointer: see `move_to`.
         let task = visible[to];
-        let moved = self.tasks.remove(dragged);
-        self.tasks.insert(task, moved);
+        self.tasks.move_to(dragged, task);
         if let Some(drag) = self.drag.as_mut() {
             drag.task = task;
         }

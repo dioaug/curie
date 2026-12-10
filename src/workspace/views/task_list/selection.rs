@@ -62,7 +62,10 @@ impl TaskListView {
 
     /// Marks the selected tasks done, or undone if they all already are.
     pub(super) fn toggle_selection(&mut self) {
-        let all_done = self.selected_tasks().iter().all(|&i| self.tasks[i].done);
+        let all_done = self
+            .selected_tasks()
+            .iter()
+            .all(|&i| self.tasks[i].is_done());
         self.set_selection_done(!all_done);
     }
 
@@ -77,9 +80,7 @@ impl TaskListView {
     pub(super) fn delete_selection(&mut self) {
         let selected = self.selected_tasks();
         self.cursor = self.selection().start;
-        for i in selected.into_iter().rev() {
-            self.tasks.remove(i);
-        }
+        self.tasks.remove(&selected);
         self.clamp_cursor();
     }
 
@@ -93,17 +94,7 @@ impl TaskListView {
         } else {
             selection.start - 1..selection.end
         };
-        // Swaps the neighbour past each selected task in turn.
-        let slots = &visible[rows.clone()];
-        if down {
-            for pair in slots.windows(2).rev() {
-                self.tasks.swap(pair[0], pair[1]);
-            }
-        } else {
-            for pair in slots.windows(2) {
-                self.tasks.swap(pair[0], pair[1]);
-            }
-        }
+        self.tasks.rotate(&visible[rows.clone()], down);
         if let Some(group) = self.drag.as_mut().and_then(|drag| drag.group.as_mut()) {
             if down {
                 group.heights[rows].rotate_right(1);

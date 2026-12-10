@@ -58,8 +58,8 @@ pub fn new_task_item(input: impl IntoElement, line_height: Pixels) -> Div {
 /// The copy of a dragged task's row that follows the pointer.
 pub fn drag_preview(task: &Task, line_height: Pixels) -> Div {
     task_item(
-        checkbox(task.done, false, line_height),
-        task_text(task.text.clone(), task.done),
+        checkbox(task.is_done(), false, line_height),
+        task_text(task.text.clone(), task.is_done()),
     )
     .border_color(rgb(ACCENT))
     .bg(rgb(surface::RAISED1))
@@ -75,8 +75,8 @@ pub fn group_drag_preview<'a>(tasks: impl Iterator<Item = &'a Task>, line_height
         .shadow_lg()
         .children(tasks.map(|task| {
             task_item(
-                checkbox(task.done, false, line_height),
-                task_text(task.text.clone(), task.done),
+                checkbox(task.is_done(), false, line_height),
+                task_text(task.text.clone(), task.is_done()),
             )
         }))
         // Over the rows' own (transparent) borders rather than around them,

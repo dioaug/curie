@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Corner, DragMoveEvent, Entity, FocusHandle,
     Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
-    Subscription, Task as GpuiTask, Window, anchored, deferred, div, point, prelude::*, px,
-    relative, rgb, rgba, transparent_black,
+    SharedString, Subscription, Task as GpuiTask, Window, anchored, deferred, div, point,
+    prelude::*, px, relative, rgb, rgba, transparent_black,
 };
 
 use crate::assets::ELLIPSIS_ICON;
@@ -60,6 +60,8 @@ pub struct TaskListView {
     cursor: usize,
     /// Where the Visual selection started; it spans from here to `cursor`.
     visual_anchor: usize,
+    /// Its sidebar entry's, which the workspace keeps.
+    title: SharedString,
     /// Set while the workspace has the keys: the cursor and selection show
     /// muted, and the badge shows the workspace's mode.
     workspace_mode: Option<WorkspaceMode>,
@@ -155,6 +157,7 @@ impl TaskListView {
             filter: Filter::All,
             cursor: 0,
             visual_anchor: 0,
+            title: SharedString::default(),
             workspace_mode: None,
             show_cursor: true,
             pinned: None,
@@ -201,6 +204,11 @@ impl TaskListView {
             self.visual_anchor = self.cursor;
         }
         self.mode = mode;
+        cx.notify();
+    }
+
+    pub fn set_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
+        self.title = title;
         cx.notify();
     }
 
@@ -645,7 +653,7 @@ impl Render for TaskListView {
             .text_xl()
             .font_weight(FontWeight::BOLD)
             .px_2()
-            .child("Tasks");
+            .child(self.title.clone());
 
         let empty_hint = div()
             .flex()

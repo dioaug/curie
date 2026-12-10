@@ -28,6 +28,13 @@ impl EntryView {
         }
     }
 
+    pub fn set_title(&self, title: SharedString, cx: &mut App) {
+        match self {
+            EntryView::Tasks(view) => view.update(cx, |view, cx| view.set_title(title, cx)),
+            EntryView::Board(view) => view.update(cx, |view, cx| view.set_title(title, cx)),
+        }
+    }
+
     pub fn set_workspace_mode(&self, mode: Option<WorkspaceMode>, cx: &mut App) {
         match self {
             EntryView::Tasks(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),

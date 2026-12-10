@@ -2,8 +2,8 @@ mod entry;
 pub mod views;
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, KeyContext, MouseButton, Subscription, Window,
-    actions, div, prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, KeyContext, MouseButton, SharedString, Subscription,
+    Window, actions, div, prelude::*, px,
 };
 
 use crate::actions::{Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp};
@@ -68,6 +68,9 @@ impl Workspace {
                 view: EntryView::Board(cx.new(BoardView::new)),
             },
         ];
+        for entry in &entries {
+            entry.view.set_title(entry.title.clone(), cx);
+        }
 
         let _subscriptions = vec![
             cx.subscribe_in(
@@ -189,7 +192,10 @@ impl Workspace {
     fn save_title(&mut self, cx: &mut Context<Self>) {
         let title = self.title_editor.read(cx).text().trim();
         if !title.is_empty() {
-            self.entries[self.editing].title = title.to_owned().into();
+            let title: SharedString = title.to_owned().into();
+            let entry = &mut self.entries[self.editing];
+            entry.title = title.clone();
+            entry.view.set_title(title, cx);
         }
     }
 

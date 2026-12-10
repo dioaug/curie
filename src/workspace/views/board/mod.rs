@@ -1,6 +1,6 @@
 use gpui::{
     App, Context, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Window, div, rgb,
+    ParentElement, Render, SharedString, Styled, Window, div, rgb,
 };
 
 use crate::layout::main_content::{
@@ -14,6 +14,8 @@ use crate::theme::colors::text;
 /// A placeholder until the kanban board is built.
 pub struct BoardView {
     focus_handle: FocusHandle,
+    /// Its sidebar entry's, which the workspace keeps.
+    title: SharedString,
     workspace_mode: Option<WorkspaceMode>,
 }
 
@@ -21,8 +23,14 @@ impl BoardView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
+            title: SharedString::default(),
             workspace_mode: None,
         }
+    }
+
+    pub fn set_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
+        self.title = title;
+        cx.notify();
     }
 
     pub fn set_workspace_mode(&mut self, mode: Option<WorkspaceMode>, cx: &mut Context<Self>) {
@@ -43,7 +51,7 @@ impl Render for BoardView {
             .text_xl()
             .font_weight(FontWeight::BOLD)
             .px_2()
-            .child("Board");
+            .child(self.title.clone());
         let hint = div()
             .px_2()
             .py_1()

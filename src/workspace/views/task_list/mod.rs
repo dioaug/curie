@@ -419,7 +419,12 @@ impl Render for TaskListView {
             // being edited, which ignores them (they're for the editor).
             let checkbox = div()
                 .id(("checkbox", i))
-                .child(checkbox(task.is_done(), just_completed(task), line_height))
+                .child(checkbox(
+                    task.is_done(),
+                    just_completed(task),
+                    self.workspace_mode == Some(WorkspaceMode::Switch),
+                    line_height,
+                ))
                 .when(editing, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

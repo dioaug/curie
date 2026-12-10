@@ -23,11 +23,17 @@ const BOX_RADIUS: f32 = 4.;
 const RIPPLE_SPREAD: f32 = 8.;
 
 /// `animate` plays the checking effects, for a task that was just completed:
-/// a ripple spreads from the box and the checkmark draws in.
-pub fn checkbox(done: bool, animate: bool, line_height: Pixels) -> impl IntoElement {
+/// a ripple spreads from the box and the checkmark draws in. `muted` fills a
+/// checked box with the unchecked border's color instead of the accent.
+pub fn checkbox(done: bool, animate: bool, muted: bool, line_height: Pixels) -> impl IntoElement {
     let check_box = check_box().map(|d| {
         if done {
-            d.bg(rgb(ACCENT)).child(check_mark(animate))
+            d.bg(rgb(if muted {
+                surface::BORDER_STRONG
+            } else {
+                ACCENT
+            }))
+            .child(check_mark(animate))
         } else {
             d.border_2().border_color(rgb(surface::BORDER_STRONG))
         }

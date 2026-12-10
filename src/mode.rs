@@ -1,14 +1,12 @@
 use crate::theme::colors::{self, surface, text};
 
+/// A view's own modes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Normal,
     Edit,
     Visual,
     New,
-    Command,
-    /// The keys move through the sidebar's items.
-    Switch,
 }
 
 impl Mode {
@@ -18,8 +16,6 @@ impl Mode {
             Mode::Edit => "EDIT",
             Mode::Visual => "VISUAL",
             Mode::New => "NEW",
-            Mode::Command => "COMMAND",
-            Mode::Switch => "SWITCH",
         }
     }
 
@@ -29,19 +25,49 @@ impl Mode {
             Mode::Edit => colors::EDIT_MODE,
             Mode::Visual => colors::VISUAL_MODE,
             Mode::New => colors::NEW_MODE,
-            Mode::Command => colors::COMMAND_MODE,
-            Mode::Switch => colors::SWITCH_MODE,
         }
     }
 
     pub fn text_color(self) -> u32 {
         match self {
-            Mode::Normal | Mode::Command => text::PRIMARY,
+            Mode::Normal => text::PRIMARY,
             _ => surface::BASE,
         }
     }
 
     pub fn is_typing(self) -> bool {
-        matches!(self, Mode::Edit | Mode::New | Mode::Command)
+        matches!(self, Mode::Edit | Mode::New)
+    }
+}
+
+/// The workspace's modes. While one is on, the workspace has the keys, and
+/// the open view keeps its own mode underneath.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceMode {
+    Command,
+    /// The keys move through the sidebar's items.
+    Switch,
+}
+
+impl WorkspaceMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            WorkspaceMode::Command => "COMMAND",
+            WorkspaceMode::Switch => "SWITCH",
+        }
+    }
+
+    pub fn color(self) -> u32 {
+        match self {
+            WorkspaceMode::Command => colors::COMMAND_MODE,
+            WorkspaceMode::Switch => colors::SWITCH_MODE,
+        }
+    }
+
+    pub fn text_color(self) -> u32 {
+        match self {
+            WorkspaceMode::Command => text::PRIMARY,
+            WorkspaceMode::Switch => surface::BASE,
+        }
     }
 }

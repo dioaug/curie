@@ -13,7 +13,7 @@ use components::text_input;
 use gpui::{
     App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
 };
-use workspace::views::task_list::TaskListView;
+use workspace::Workspace;
 
 const APP_TITLE: &str = "Curie";
 
@@ -46,7 +46,7 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| TaskListView::new(window, cx)),
+            |window, cx| cx.new(|cx| Workspace::new(window, cx)),
         )
         .unwrap();
         cx.activate(true);

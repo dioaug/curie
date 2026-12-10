@@ -3,7 +3,6 @@ use std::time::Instant;
 use gpui::{Context, KeyDownEvent, Window};
 
 use super::TaskListView;
-use crate::layout::sidebar::SIDEBAR_ITEMS;
 use crate::mode::Mode;
 use crate::model::task::Filter;
 
@@ -14,6 +13,9 @@ impl TaskListView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Keys left unhandled (no `stop_propagation`) go on to the workspace,
+        // which takes ctrl+s and `:`.
+
         // Any key closes a task's menu; Esc does nothing else.
         if self.task_menu.take().is_some() {
             cx.notify();
@@ -30,16 +32,6 @@ impl TaskListView {
             && !ks.modifiers.shift
             && !ks.modifiers.alt
             && !ks.modifiers.platform;
-        if only_ctrl && key == "s" {
-            let mode = if self.mode == Mode::Switch {
-                Mode::Normal
-            } else {
-                Mode::Switch
-            };
-            self.enter_mode(mode, window, cx);
-            cx.stop_propagation();
-            return;
-        }
         if self.mode == Mode::New && only_ctrl && matches!(key, "j" | "k") {
             let len = self.visible().len();
             let index = self.new_task_index.min(len);
@@ -90,27 +82,9 @@ impl TaskListView {
         // While typing, keys go to the text field; only Esc is ours.
         if self.mode.is_typing() {
             if key == "escape" {
-                self.enter_mode(self.mode_after_typing(), window, cx);
+                self.enter_mode(Mode::Normal, window, cx);
                 cx.stop_propagation();
             }
-            return;
-        }
-
-        if self.mode == Mode::Switch {
-            let last = SIDEBAR_ITEMS.len() - 1;
-            match (key, ks.modifiers.shift) {
-                ("j" | "down", false) => self.sidebar_cursor = (self.sidebar_cursor + 1).min(last),
-                ("k" | "up", false) => self.sidebar_cursor = self.sidebar_cursor.saturating_sub(1),
-                ("g", false) => self.sidebar_cursor = 0,
-                ("g", true) => self.sidebar_cursor = last,
-                ("enter" | "space", false) => {
-                    self.select_sidebar_item(self.sidebar_cursor, window, cx)
-                }
-                ("escape", _) => self.enter_mode(Mode::Normal, window, cx),
-                _ => return,
-            }
-            cx.stop_propagation();
-            cx.notify();
             return;
         }
 
@@ -147,7 +121,6 @@ impl TaskListView {
                 self.list_scroll.scroll_to_item(self.new_task_index);
                 self.enter_mode(Mode::New, window, cx);
             }
-            (":", _) => self.enter_mode(Mode::Command, window, cx),
             ("v", _) if self.mode == Mode::Visual => self.enter_mode(Mode::Normal, window, cx),
             ("v", _) if has_tasks => self.enter_mode(Mode::Visual, window, cx),
             ("escape", _) => self.enter_mode(Mode::Normal, window, cx),

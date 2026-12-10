@@ -7,7 +7,6 @@ use gpui::{
 
 use super::TaskListView;
 use crate::components::scroll_area::{clamp_px, scroll_list_at_edge, scroll_y};
-use crate::layout::sidebar::sidebar_width;
 use crate::mode::Mode;
 
 /// A selection box being drawn with the mouse.
@@ -72,11 +71,10 @@ impl TaskListView {
         &self,
         select: &BoxSelect,
         visible_only: bool,
-        window: &Window,
     ) -> Bounds<Pixels> {
+        // The list spans the band.
         let list = self.list_scroll.bounds();
-        let left = sidebar_width(self.sidebar_compact);
-        let right = window.viewport_size().width;
+        let (left, right) = (list.left(), list.right());
         let (top, bottom) = (list.top(), list.bottom());
         let clamp = |point: Point<Pixels>, clamp_y: bool| {
             Point::new(
@@ -106,9 +104,7 @@ impl TaskListView {
         // Only from empty space next to or below the tasks: pressing on a
         // task toggles or drags it.
         let list = self.list_scroll.bounds();
-        let in_list_band = position.x >= sidebar_width(self.sidebar_compact)
-            && position.y >= list.top()
-            && position.y <= list.bottom();
+        let in_list_band = list.contains(&position);
         let on_row = self.row_bounds().iter().any(|row| row.contains(&position));
         if self.mode == Mode::Normal && self.drag.is_none() && in_list_band && !on_row {
             self.box_select = Some(BoxSelect {
@@ -141,7 +137,7 @@ impl TaskListView {
             select.active = true;
         }
         let downward = select.current.y >= select.start(scroll_y(&self.list_scroll)).y;
-        let bounds = self.box_select_bounds(self.box_select.as_ref().unwrap(), false, window);
+        let bounds = self.box_select_bounds(self.box_select.as_ref().unwrap(), false);
         let touched: Vec<usize> = self
             .row_bounds()
             .iter()

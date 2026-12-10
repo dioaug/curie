@@ -6,7 +6,7 @@ use crate::mode::Mode;
 
 impl TaskListView {
     pub(super) fn in_visual_selection(&self) -> bool {
-        self.mode == Mode::Visual || (self.mode == Mode::Command && self.command_from_visual)
+        self.mode == Mode::Visual
     }
 
     /// Whether a Visual selection spans more than one task, so the cursor's

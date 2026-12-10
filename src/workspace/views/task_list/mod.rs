@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Corner, DragMoveEvent, Entity, FocusHandle,
-    Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, ScrollHandle, Subscription,
-    Task as GpuiTask, Window, anchored, deferred, div, point, prelude::*, px, relative, rgb, rgba,
-    transparent_black,
+    Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
+    Subscription, Task as GpuiTask, Window, anchored, deferred, div, point, prelude::*, px,
+    relative, rgb, rgba, transparent_black,
 };
 
 use crate::assets::ELLIPSIS_ICON;
@@ -21,13 +21,11 @@ use crate::components::icon_button::IconButton;
 use crate::components::key_hint::key_hint;
 use crate::components::scroll_area::{ScrollArea, ScrollbarVisibility, scroll_y};
 use crate::components::text_input::{Edited, Submit, TextInput};
-use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::main_content::{
     CONTENT_MAX_WIDTH, ROOT_PADDING, in_column, main_content, main_content_footer,
     main_content_header, main_content_wrapper,
 };
-use crate::layout::sidebar::sidebar;
-use crate::mode::Mode;
+use crate::mode::{Mode, WorkspaceMode};
 use crate::model::task::{Filter, Task, Tasks, sample_tasks};
 use crate::theme::colors::{self, ACCENT, surface, text};
 use box_select::{BoxSelect, box_select_listeners};
@@ -47,8 +45,6 @@ pub struct TaskListView {
     focus_handle: FocusHandle,
     /// Shown in the ghost row (New mode).
     new_task_input: Entity<TextInput>,
-    /// The floating input (Command mode). No commands exist yet.
-    command_input: Entity<TextInput>,
     /// The in-place editor shown in the cursor's row (Edit mode).
     editor: Entity<TextInput>,
     tasks: Tasks,
@@ -59,17 +55,12 @@ pub struct TaskListView {
     cursor: usize,
     /// Where the Visual selection started; it spans from here to `cursor`.
     visual_anchor: usize,
-    /// Command mode was entered from Visual mode, so the selection stays
-    /// (shown muted, and for commands to act on).
-    command_from_visual: bool,
+    /// Set while the workspace has the keys: the cursor and selection show
+    /// muted, and the badge shows the workspace's mode.
+    workspace_mode: Option<WorkspaceMode>,
     /// The cursor's outline shows only while the keyboard is in use (or a
     /// task is being edited); a mouse click hides it until the next key press.
     show_cursor: bool,
-    /// The sidebar's open item, and the one Switch mode's keys act on.
-    sidebar_selected: usize,
-    sidebar_cursor: usize,
-    /// The sidebar shows only its items' icons.
-    sidebar_compact: bool,
     /// A task toggled by mouse stays listed even if the filter now hides it,
     /// until a double-click could no longer follow (or the next key press or
     /// click elsewhere), so the second click lands on the same task.
@@ -101,10 +92,8 @@ impl TaskListView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let new_task_input = cx.new(|cx| TextInput::new("New task", cx).plain().wrap());
-        let command_input = cx.new(|cx| TextInput::new("Type a command…", cx));
         let editor = cx.new(|cx| TextInput::new("Task", cx).plain().wrap());
         let new_task_focus = new_task_input.focus_handle(cx);
-        let command_focus = command_input.focus_handle(cx);
 
         let _subscriptions = vec![
             // Enter in the ghost row adds a task; the ghost stays so several
@@ -128,14 +117,6 @@ impl TaskListView {
                 input.update(cx, |input, cx| input.clear(cx));
                 cx.notify();
             }),
-            cx.subscribe_in(
-                &command_input,
-                window,
-                |this, input, _: &Submit, window, cx| {
-                    input.update(cx, |input, cx| input.clear(cx));
-                    this.enter_mode(this.mode_after_typing(), window, cx);
-                },
-            ),
             // Enter in the editor saves and goes back to Normal.
             cx.subscribe_in(&editor, window, |this, _, _: &Submit, window, cx| {
                 this.enter_mode(Mode::Normal, window, cx);
@@ -148,16 +129,12 @@ impl TaskListView {
                 this.mode = Mode::New;
                 cx.notify();
             }),
-            cx.on_focus(&command_focus, window, |this, _, cx| {
-                this.mode = Mode::Command;
-                cx.notify();
-            }),
-            // Clicking outside a text field (on empty space) leaves Edit/New/
-            // Command mode, keeping any edit.
+            // Clicking outside a text field (on empty space) leaves Edit or
+            // New mode, keeping any edit.
             cx.on_focus(&focus_handle, window, |this, _, cx| {
                 if this.mode.is_typing() {
                     this.save_edit(cx);
-                    this.mode = this.mode_after_typing();
+                    this.mode = Mode::Normal;
                     cx.notify();
                 }
             }),
@@ -167,18 +144,14 @@ impl TaskListView {
         Self {
             focus_handle,
             new_task_input,
-            command_input,
             editor,
             tasks: sample_tasks(),
             mode: Mode::Normal,
             filter: Filter::All,
             cursor: 0,
             visual_anchor: 0,
-            command_from_visual: false,
+            workspace_mode: None,
             show_cursor: true,
-            sidebar_selected: 0,
-            sidebar_cursor: 0,
-            sidebar_compact: true,
             pinned: None,
             unpin_timer: None,
             editing: 0,
@@ -215,43 +188,31 @@ impl TaskListView {
                     .update(cx, |input, cx| input.select_all_text(cx));
                 window.focus(&self.new_task_input.focus_handle(cx));
             }
-            Mode::Command => window.focus(&self.command_input.focus_handle(cx)),
             Mode::Normal | Mode::Visual => window.focus(&self.focus_handle),
-            Mode::Switch => {
-                window.focus(&self.focus_handle);
-                self.sidebar_cursor = self.sidebar_selected;
-            }
         }
-        // Back from Command mode, the selection is still there.
+        // Back from the workspace's Command mode, the selection is still
+        // there.
         if mode == Mode::Visual && !self.in_visual_selection() {
             self.visual_anchor = self.cursor;
-        }
-        if mode == Mode::Command {
-            self.command_from_visual = self.mode == Mode::Visual;
         }
         self.mode = mode;
         cx.notify();
     }
 
-    /// Opens the sidebar's item `i`, and moves Switch mode's cursor to it. Its
-    /// work done, Switch mode ends.
-    fn select_sidebar_item(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar_selected = i;
-        self.sidebar_cursor = i;
-        if self.mode == Mode::Switch {
-            self.enter_mode(Mode::Normal, window, cx);
-        }
-        cx.notify();
+    /// While typing, the workspace leaves `:` to the text field.
+    pub fn is_typing(&self) -> bool {
+        self.mode.is_typing()
     }
 
-    /// Where Esc, Enter or a click elsewhere leads from a text field: back to
-    /// Visual mode if Command mode was opened from it, otherwise Normal.
-    fn mode_after_typing(&self) -> Mode {
-        if self.mode == Mode::Command && self.command_from_visual {
-            Mode::Visual
-        } else {
-            Mode::Normal
+    /// Typing ends as the workspace takes the keys, keeping any edit, as
+    /// clicking outside the text field does.
+    pub fn set_workspace_mode(&mut self, mode: Option<WorkspaceMode>, cx: &mut Context<Self>) {
+        if mode.is_some() && self.mode.is_typing() {
+            self.save_edit(cx);
+            self.mode = Mode::Normal;
         }
+        self.workspace_mode = mode;
+        cx.notify();
     }
 
     /// Emptying the text keeps the old text rather than deleting the task.
@@ -404,18 +365,17 @@ impl Render for TaskListView {
             .as_ref()
             .filter(|select| select.active)
             .map(|select| {
-                let bounds = self.box_select_bounds(select, true, window);
-                // The root sits at the window's origin, so window coordinates work.
-                div()
-                    .absolute()
-                    .left(bounds.left())
-                    .top(bounds.top())
-                    .w(bounds.size.width)
-                    .h(bounds.size.height)
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(rgba(colors::selection::BOX_BORDER))
-                    .bg(rgba(colors::selection::BOX))
+                let bounds = self.box_select_bounds(select, true);
+                at_window_point(
+                    bounds.origin,
+                    div()
+                        .w(bounds.size.width)
+                        .h(bounds.size.height)
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(rgba(colors::selection::BOX_BORDER))
+                        .bg(rgba(colors::selection::BOX)),
+                )
             });
 
         let drag_preview = self.drag.as_ref().map(|drag| {
@@ -436,12 +396,7 @@ impl Render for TaskListView {
             } else {
                 drag_preview(&self.tasks[drag.task], line_height)
             };
-            // The root sits at the window's origin, so window coordinates work.
-            preview
-                .absolute()
-                .left(column.left())
-                .top(top)
-                .w(column.size.width)
+            at_window_point(point(column.left(), top), preview.w(column.size.width))
         });
 
         // Only the cursor's row then has a menu, for the whole selection.
@@ -505,14 +460,14 @@ impl Render for TaskListView {
                                 this.task_menu = None;
                             } else if this.selecting_many() {
                                 // Keep the selection the menu acts on.
-                                if this.mode == Mode::Command {
+                                if this.workspace_mode.is_some() {
                                     this.enter_mode(Mode::Visual, window, cx);
                                 }
                                 this.task_menu = Some(i);
                             } else {
                                 // Like clicking the row: the menu's task gets
                                 // the cursor.
-                                if this.mode != Mode::Normal {
+                                if this.mode != Mode::Normal || this.workspace_mode.is_some() {
                                     this.enter_mode(Mode::Normal, window, cx);
                                 }
                                 if this.pinned != Some(i) {
@@ -546,7 +501,7 @@ impl Render for TaskListView {
             } else if cursor_task == Some(i) {
                 // Muted while the command input or the sidebar has the keys,
                 // so it doesn't compete with them.
-                if matches!(self.mode, Mode::Command | Mode::Switch) {
+                if self.workspace_mode.is_some() {
                     rgb(surface::BORDER_MUTED).into()
                 } else {
                     rgb(ACCENT).into()
@@ -591,7 +546,7 @@ impl Render for TaskListView {
                 )
                 .border_color(border)
                 .when(selected, |d| {
-                    if self.mode == Mode::Command || muted {
+                    if self.workspace_mode.is_some() || muted {
                         d.bg(rgba(colors::selection::MUTED))
                     } else {
                         d.bg(rgba(colors::selection::BG))
@@ -623,7 +578,7 @@ impl Render for TaskListView {
                     if this.mode == Mode::Visual {
                         this.enter_mode(Mode::Normal, window, cx);
                     }
-                    if this.mode.is_typing() {
+                    if this.mode.is_typing() || this.workspace_mode.is_some() {
                         this.enter_mode(Mode::Normal, window, cx);
                     }
                     if this.pinned != Some(i) {
@@ -716,34 +671,10 @@ impl Render for TaskListView {
                 }
             });
 
-        // Clicking outside the input focuses the app, which switches back to
-        // Normal and hides it.
-        let command_area = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .p_4()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .size_full()
-                    // 480×530 content plus the padding on each side.
-                    .max_w(px(480. + 32.))
-                    .max_h(px(530.))
-                    .p_4()
-                    .py_0()
-                    .child(
-                        div()
-                            .rounded_lg()
-                            .shadow_lg()
-                            .child(self.command_input.clone()),
-                    ),
-            );
-
+        let (label, color, text_color) = match self.workspace_mode {
+            Some(mode) => (mode.label(), mode.color(), mode.text_color()),
+            None => (self.mode.label(), self.mode.color(), self.mode.text_color()),
+        };
         let mode_indicator = div()
             .px_2()
             .h_6()
@@ -752,11 +683,11 @@ impl Render for TaskListView {
             .justify_center()
             .pt(px(2.))
             .rounded_md()
-            .bg(rgb(self.mode.color()))
-            .text_color(rgb(self.mode.text_color()))
+            .bg(rgb(color))
+            .text_color(rgb(text_color))
             .text_xs()
             .font_weight(FontWeight::BOLD)
-            .child(self.mode.label());
+            .child(label);
         let filter_tabs = div()
             .flex()
             .text_xs()
@@ -809,7 +740,7 @@ impl Render for TaskListView {
             .child(mode_indicator)
             .child(filter_tabs);
 
-        app_wrapper()
+        main_content_wrapper()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             // Dropping anywhere ends a drag; the task has already moved.
@@ -823,8 +754,8 @@ impl Render for TaskListView {
                 this.drag = None;
                 cx.notify();
             }))
-            // Any click, on a task or not, hides the cursor's outline and
-            // leaves Visual and Switch mode; except a press on the selection,
+            // Any click in the view, on a task or not, hides the cursor's
+            // outline and leaves Visual mode; except a press on the selection,
             // which may drag it.
             .on_mouse_down(
                 MouseButton::Left,
@@ -835,56 +766,46 @@ impl Render for TaskListView {
                         cx.notify();
                         return;
                     }
-                    if matches!(this.mode, Mode::Visual | Mode::Switch) {
+                    if this.mode == Mode::Visual {
                         this.enter_mode(Mode::Normal, window, cx);
                     }
                     this.start_box_select(event.position);
                     cx.notify();
                 }),
             )
-            .child({
-                let app = cx.entity();
-                sidebar(
-                    self.sidebar_selected,
-                    (self.mode == Mode::Switch).then_some(self.sidebar_cursor),
-                    self.sidebar_compact,
-                    move |i, window, cx| {
-                        app.update(cx, |this, cx| this.select_sidebar_item(i, window, cx))
-                    },
-                )
-            })
-            .child(
-                main_content_wrapper()
-                    .child(main_content_header(header, CONTENT_MAX_WIDTH))
-                    .child(main_content(
-                        // Spans the band, so the scrollbar is at the window's
-                        // edge and the margins scroll the list too.
-                        ScrollArea::new("tasks")
-                            .track_scroll(&self.list_scroll)
-                            .scrollbar_visibility(ScrollbarVisibility::Scrolling)
-                            .reveal_scrollbar(self.moved_at)
-                            .fade_edges(rgb(surface::BASE))
-                            .flex_1()
-                            .px(ROOT_PADDING)
-                            .py_3()
-                            // Not a flex column: there, a row's height is
-                            // measured at the width it has before `in_column`
-                            // limits it, so wrapping text gets too few lines.
-                            .block()
-                            .children(rows)
-                            .when(visible.is_empty() && self.mode != Mode::New, |d| {
-                                d.child(in_column(empty_hint))
-                            }),
-                    ))
-                    .child(main_content_footer(footer, None)),
-            )
+            .child(main_content_header(header, CONTENT_MAX_WIDTH))
+            .child(main_content(
+                // Spans the band, so the scrollbar is at the window's
+                // edge and the margins scroll the list too.
+                ScrollArea::new("tasks")
+                    .track_scroll(&self.list_scroll)
+                    .scrollbar_visibility(ScrollbarVisibility::Scrolling)
+                    .reveal_scrollbar(self.moved_at)
+                    .fade_edges(rgb(surface::BASE))
+                    .flex_1()
+                    .px(ROOT_PADDING)
+                    .py_3()
+                    // Not a flex column: there, a row's height is
+                    // measured at the width it has before `in_column`
+                    // limits it, so wrapping text gets too few lines.
+                    .block()
+                    .children(rows)
+                    .when(visible.is_empty() && self.mode != Mode::New, |d| {
+                        d.child(in_column(empty_hint))
+                    }),
+            ))
+            .child(main_content_footer(footer, None))
             .children(drag_preview)
             .children(selection_box)
             .when(self.box_select.is_some(), |d| {
                 d.child(box_select_listeners(cx.entity()))
             })
-            // Last child, so it paints (and takes clicks) above everything else.
-            .when(self.mode == Mode::Command, |d| d.child(command_area))
+    }
+}
+
+impl Focusable for TaskListView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -900,4 +821,11 @@ fn filter_label(filter: Filter) -> &'static str {
         Filter::InProgress => "In Progress",
         Filter::Done => "Done",
     }
+}
+
+/// The view doesn't start at the window's origin (the sidebar is to its
+/// left), so window coordinates need an anchored element. Deferred, it draws
+/// above the rest of the window.
+fn at_window_point(position: Point<Pixels>, element: impl IntoElement) -> impl IntoElement {
+    deferred(anchored().position(position).child(element))
 }

@@ -1,12 +1,3 @@
-//! A label that appears beside an element while it's hovered, with an arrow
-//! pointing at it.
-//!
-//! ```ignore
-//! Tooltip::new("delete-tip", "Delete task")
-//!     .direction(TooltipDirection::Bottom)
-//!     .child(IconButton::new("delete", TRASH_ICON))
-//! ```
-
 #![allow(dead_code, reason = "reusable component")]
 
 use gpui::{
@@ -20,21 +11,15 @@ use crate::theme::colors::text;
 const BACKGROUND: u32 = 0x202020;
 const BORDER_COLOR: u32 = 0x4d4d4d;
 
-/// The space between the trigger and the arrow's tip.
-const GAP: f32 = 4.;
-/// The space between the trigger and the bubble, without an arrow.
+const GAP_TO_ARROW_TIP: f32 = 4.;
 const GAP_WITHOUT_ARROW: f32 = 6.;
-/// Longer text wraps.
 const MAX_WIDTH: Pixels = px(240.);
-/// The bubble's border.
-const BORDER: f32 = 2.;
-/// How far the arrow sticks out from the bubble. Its base is twice as wide,
-/// so its sides are at 45°.
+/// Must match `border_2()` in `bubble`: gpui has no setter for any width.
+const BORDER_WIDTH: f32 = 2.;
 const ARROW_DEPTH: f32 = 6.;
+/// Twice the depth, so the sides are at 45°, which `paint_arrow` relies on.
 const ARROW_BASE: f32 = ARROW_DEPTH * 2.;
 
-/// Which side of the trigger the tooltip appears on. It's centered along
-/// that side.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum TooltipDirection {
     #[default]
@@ -56,7 +41,6 @@ pub struct Tooltip {
 }
 
 impl Tooltip {
-    /// `content` is any element; a string becomes its text.
     pub fn new(id: impl Into<ElementId>, content: impl IntoElement) -> Self {
         Self {
             id: id.into(),
@@ -79,7 +63,6 @@ impl Tooltip {
         self
     }
 
-    /// Whether the arrow pointing at the trigger is drawn. It is by default.
     pub fn arrow(mut self, show: bool) -> Self {
         self.show_arrow = show;
         self
@@ -128,13 +111,12 @@ impl RenderOnce for Tooltip {
     }
 }
 
-/// A strip along one side of the trigger, as long as that side, that centers
-/// the tooltip on it. The tooltip may be longer than the strip: it then
-/// overflows both ends evenly.
+/// Only as long as the trigger's side: a longer tooltip overflows both ends
+/// evenly, so it stays centered.
 fn placement(direction: TooltipDirection, show_arrow: bool) -> Div {
     let strip = div().absolute().flex();
     let gap = px(if show_arrow {
-        GAP + ARROW_DEPTH
+        GAP_TO_ARROW_TIP + ARROW_DEPTH
     } else {
         GAP_WITHOUT_ARROW
     });
@@ -182,11 +164,9 @@ fn bubble(content: AnyElement) -> Div {
         .child(content)
 }
 
-/// A triangle on the bubble's side facing the trigger, pointing at it. It
-/// reaches into the bubble's border, to cover it where they join.
+/// Reaches into the bubble's border, to cover it where they join.
 fn arrow(direction: TooltipDirection) -> impl IntoElement {
-    // Across the arrow's base, and from its tip to the bubble's inner edge.
-    let (across, along) = (px(ARROW_BASE), px(ARROW_DEPTH + BORDER));
+    let (across, along) = (px(ARROW_BASE), px(ARROW_DEPTH + BORDER_WIDTH));
     let outside = px(-ARROW_DEPTH);
     let centered = |d: Div| match direction {
         TooltipDirection::Top | TooltipDirection::Bottom => d
@@ -216,11 +196,10 @@ fn arrow(direction: TooltipDirection) -> impl IntoElement {
     )
 }
 
-/// Draws the arrow's fill, then its border over it, as the bubble's are
-/// drawn. Each is one shape, so they stay right if made translucent: where
-/// shapes overlapped, they'd show darker.
+/// Border over fill, as gpui draws the bubble's. Each is one shape, so they
+/// stay right if made translucent: overlapping shapes would show darker.
 fn paint_arrow(direction: TooltipDirection, bounds: Bounds<Pixels>, window: &mut Window) {
-    let length = ARROW_DEPTH + BORDER;
+    let length = ARROW_DEPTH + BORDER_WIDTH;
     // Points are worked out for an arrow pointing up: `x` across its base,
     // `y` from its tip toward the bubble. Then turned to point at the trigger.
     let place = |x: f32, y: f32| -> Point<Pixels> {
@@ -246,7 +225,7 @@ fn paint_arrow(direction: TooltipDirection, bounds: Bounds<Pixels>, window: &mut
     // The border's inner edge: the outline moved toward the bubble far
     // enough that a 45° side is a border's width away. With 45° sides, a
     // triangle is as wide on each side of the center as it is deep.
-    let inner_tip = BORDER * std::f32::consts::SQRT_2;
+    let inner_tip = BORDER_WIDTH * std::f32::consts::SQRT_2;
     let inner_at_base = ARROW_DEPTH - inner_tip;
     let inner_at_bubble = length - inner_tip;
 
@@ -261,7 +240,6 @@ fn paint_arrow(direction: TooltipDirection, bounds: Bounds<Pixels>, window: &mut
         (center - inner_at_base, ARROW_DEPTH),
         (center - ARROW_DEPTH, ARROW_DEPTH),
     ]);
-    // Between the outline and the inner edge; it meets the bubble's border.
     let border = shape(&[
         (center, 0.),
         (center + ARROW_DEPTH, ARROW_DEPTH),

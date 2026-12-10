@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::main_content::ROOT_PADDING;
-use crate::PLACEHOLDER_ICON;
+use crate::assets::PLACEHOLDER_ICON;
 use crate::components::tooltip::{Tooltip, TooltipDirection};
 use crate::theme::colors::{ACCENT, DANGER, NEW_MODE, VISUAL_MODE, selection, surface, text};
 

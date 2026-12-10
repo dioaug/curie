@@ -13,10 +13,10 @@ use std::mem;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, DragMoveEvent, ElementId, EmptyView,
-    EntityId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
-    RenderOnce, ScrollHandle, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
-    div, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px, rgba,
+    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, DragMoveEvent, ElementId,
+    EmptyView, EntityId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    Point, RenderOnce, ScrollHandle, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    canvas, div, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px, rgba,
 };
 
 /// Fully shown, after scrolling, before it starts to fade.
@@ -475,4 +475,96 @@ fn split_style(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement)
     outer.min_size.width.get_or_insert(px(0.).into());
     outer.min_size.height.get_or_insert(px(0.).into());
     (outer, style)
+}
+
+/// How close to the list's top or bottom a dragged task or selection box
+/// starts scrolling it.
+const DRAG_SCROLL_EDGE: Pixels = px(40.);
+/// The fastest the list scrolls for them, in pixels a second: reached
+/// `DRAG_SCROLL_EDGE` past the list's edge.
+const DRAG_SCROLL_SPEED: f32 = 1000.;
+
+pub fn clamp_px(value: Pixels, low: Pixels, high: Pixels) -> Pixels {
+    if value < low {
+        low
+    } else if value > high {
+        high
+    } else {
+        value
+    }
+}
+
+/// How far the list is scrolled, as the next layout will have it. A wheel
+/// scroll moves the offset past the ends until layout clamps it: read raw,
+/// anything placed by it (the selection box, rows' bounds) jumps for a frame.
+pub fn scroll_y(list: &ScrollHandle) -> Pixels {
+    clamp_px(list.offset().y, -list.max_offset().height, px(0.))
+}
+
+/// Scrolls the list the least it takes to keep `row` (in the list's
+/// unscrolled layout) clear of its faded edges, so there's room to see what
+/// comes next. Rows near the ends stop where the list stops scrolling.
+pub fn reveal_row(list: &ScrollHandle, row: Bounds<Pixels>) {
+    let view = list.bounds();
+    // The top wins for a row too tall to clear both.
+    let y = scroll_y(list)
+        .min(view.bottom() - EDGE_FADE - row.bottom())
+        .max(view.top() + EDGE_FADE - row.top());
+    list.set_offset(point(
+        list.offset().x,
+        clamp_px(y, -list.max_offset().height, px(0.)),
+    ));
+}
+
+/// Where the list's row `from` lands once swapped with its neighbour `to`,
+/// from their last layout: together they still span the same space.
+pub fn swapped_row(list: &ScrollHandle, from: usize, to: usize) -> Option<Bounds<Pixels>> {
+    let (row, other) = (list.bounds_for_item(from)?, list.bounds_for_item(to)?);
+    let top = if to > from {
+        other.bottom() - row.size.height
+    } else {
+        other.top()
+    };
+    Some(Bounds::new(point(row.origin.x, top), row.size))
+}
+
+/// For a drag held at `y`: if it's near or past the list's top or bottom,
+/// scrolls the list that way, faster the further out it is. Called every
+/// frame; `scrolled_at` keeps the time between calls. Returns whether it
+/// scrolled (or just started), so whether to call again next frame.
+pub fn scroll_list_at_edge(
+    list: &ScrollHandle,
+    y: Pixels,
+    scrolled_at: &mut Option<Instant>,
+) -> bool {
+    let bounds = list.bounds();
+    let (direction, depth) = if y < bounds.top() + DRAG_SCROLL_EDGE {
+        (1., bounds.top() + DRAG_SCROLL_EDGE - y)
+    } else if y > bounds.bottom() - DRAG_SCROLL_EDGE {
+        (-1., y - (bounds.bottom() - DRAG_SCROLL_EDGE))
+    } else {
+        *scrolled_at = None;
+        return false;
+    };
+    let offset = list.offset();
+    let max = list.max_offset().height;
+    let at_end = if direction > 0. {
+        offset.y >= px(0.)
+    } else {
+        offset.y <= -max
+    };
+    if at_end {
+        *scrolled_at = None;
+        return false;
+    }
+
+    let now = Instant::now();
+    // Capped, so a long gap between frames doesn't jump. The first frame only
+    // starts the clock.
+    let elapsed = scrolled_at.map_or(0., |at| (now - at).as_secs_f32().min(0.05));
+    let speed = DRAG_SCROLL_SPEED * (depth / (DRAG_SCROLL_EDGE * 2.)).min(1.);
+    let target = clamp_px(offset.y + px(direction * speed * elapsed), -max, px(0.));
+    *scrolled_at = Some(now);
+    list.set_offset(point(offset.x, target));
+    true
 }

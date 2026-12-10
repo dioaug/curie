@@ -60,3 +60,11 @@ fn constrain<E: Styled>(content: E, max_width: Option<Pixels>) -> E {
         _ => content,
     }
 }
+
+pub const CONTENT_MAX_WIDTH: Pixels = px(720.);
+
+/// A row of the task list: the list spans the band, its rows the column the
+/// header and footer use.
+pub fn in_column<E: Styled>(row: E) -> E {
+    row.w_full().max_w(CONTENT_MAX_WIDTH).mx_auto()
+}

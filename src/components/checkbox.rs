@@ -5,7 +5,7 @@ use gpui::{
     ease_out_quint, prelude::FluentBuilder, pulsating_between, px, rgb, rgba, svg,
 };
 
-use crate::CHECK_ICON;
+use crate::assets::CHECK_ICON;
 use crate::theme::colors::{self, ACCENT, surface};
 
 /// How long the checkmark takes to draw itself.

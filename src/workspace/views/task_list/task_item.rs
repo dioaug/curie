@@ -3,8 +3,8 @@ use gpui::{
     div, prelude::FluentBuilder, rgb, rgba, transparent_black,
 };
 
-use super::checkbox::{checkbox, pending_checkbox};
-use crate::Task;
+use crate::components::checkbox::{checkbox, pending_checkbox};
+use crate::model::task::Task;
 use crate::theme::colors::{ACCENT, surface, text};
 
 /// The row every task is drawn with: a checkbox, then the body, which takes

@@ -1,4 +1,5 @@
 pub struct Command {
+    /// What it acts on, then what it does, as in `task filter`.
     pub name: &'static str,
     pub description: &'static str,
     pub args: &'static [Arg],
@@ -22,6 +23,12 @@ pub enum ArgKind {
 impl Command {
     pub fn required_args(&self) -> impl Iterator<Item = &Arg> {
         self.args.iter().filter(|arg| !arg.optional)
+    }
+
+    /// Where the name's last word, what it does, starts: those before say
+    /// what it acts on.
+    pub fn verb_start(&self) -> usize {
+        self.name.rfind(' ').map_or(0, |space| space + 1)
     }
 
     pub fn optional_count(&self) -> usize {
@@ -53,10 +60,10 @@ impl Command {
 
 impl Arg {
     /// `value` as it's typed after the command's name, as in
-    /// `title:Groceries`; none if it's empty.
+    /// `title=Groceries`; none if it's empty.
     pub fn to_text(&self, value: &str) -> Option<String> {
         let value = value.trim();
-        (!value.is_empty()).then(|| format!("{}:{value}", self.name))
+        (!value.is_empty()).then(|| format!("{}={value}", self.name))
     }
 
     /// Whether a non-empty `value` will do.
@@ -101,16 +108,29 @@ pub fn search(commands: &[Command], query: &str) -> Vec<usize> {
 /// argument's name. Text before the first is ignored. With the values,
 /// trimmed, by index into the command's `args`.
 pub fn parse(commands: &[Command], text: &str) -> Option<(usize, Vec<(usize, String)>)> {
-    let (name, rest) = text.split_once(char::is_whitespace)?;
-    let command = commands
+    // The longest name that fits: a name is words, so one may start another.
+    let (command, rest) = commands
         .iter()
-        .position(|command| command.name.eq_ignore_ascii_case(name))?;
+        .enumerate()
+        .filter_map(|(i, command)| {
+            let name = text.get(..command.name.len())?;
+            let rest = &text[name.len()..];
+            (name.eq_ignore_ascii_case(command.name) && rest.starts_with(char::is_whitespace))
+                .then_some((i, rest))
+        })
+        .max_by_key(|&(i, _)| commands[i].name.len())?;
+    Some((command, parse_args(&commands[command], rest)))
+}
+
+/// Reads `Arg::to_text` for any of `command`'s arguments in `text`, as
+/// `parse` does after the name.
+pub fn parse_args(command: &Command, rest: &str) -> Vec<(usize, String)> {
     // ASCII only, so its byte offsets are the text's.
     let lower = rest.to_ascii_lowercase();
-    // Where each argument's `name:` is, and where its value starts.
+    // Where each argument's `name=` is, and where its value starts.
     let mut keys: Vec<(usize, usize, usize)> = Vec::new();
-    for (index, arg) in commands[command].args.iter().enumerate() {
-        let key = format!("{}:", arg.name.to_ascii_lowercase());
+    for (index, arg) in command.args.iter().enumerate() {
+        let key = format!("{}=", arg.name.to_ascii_lowercase());
         let found = lower.match_indices(&key).map(|(at, _)| at).find(|&at| {
             lower[..at]
                 .chars()
@@ -122,22 +142,20 @@ pub fn parse(commands: &[Command], text: &str) -> Option<(usize, Vec<(usize, Str
         }
     }
     keys.sort();
-    let values = keys
-        .iter()
+    keys.iter()
         .enumerate()
         .map(|(i, &(_, index, start))| {
             let end = keys.get(i + 1).map_or(rest.len(), |next| next.0);
             (index, rest[start..end].trim().to_owned())
         })
-        .collect();
-    Some((command, values))
+        .collect()
 }
 
 /// Examples to lay the command list out with: none of them run yet.
 pub fn sample_commands() -> Vec<Command> {
     vec![
         Command {
-            name: "new",
+            name: "sidebar new",
             description: "Add an entry to the sidebar",
             args: &[
                 Arg {
@@ -162,7 +180,7 @@ pub fn sample_commands() -> Vec<Command> {
             group: "Workspace",
         },
         Command {
-            name: "filter",
+            name: "task filter",
             description: "Show only some of the tasks",
             args: &[Arg {
                 name: "status",
@@ -173,7 +191,7 @@ pub fn sample_commands() -> Vec<Command> {
             group: "Tasks",
         },
         Command {
-            name: "clear",
+            name: "task clear",
             description: "Delete the done tasks",
             args: &[Arg {
                 name: "before",
@@ -276,7 +294,7 @@ mod tests {
         let command = new_command();
         assert_eq!(
             command.args[0].to_text(" Weekly groceries "),
-            Some("title:Weekly groceries".into())
+            Some("title=Weekly groceries".into())
         );
         assert_eq!(command.args[1].to_text(" "), None);
     }
@@ -286,21 +304,44 @@ mod tests {
         let commands = [new_command()];
         let parsed = |text| parse(&commands, text);
         assert_eq!(
-            parsed("new title:Weekly groceries color:green"),
+            parsed("new title=Weekly groceries color=green"),
             Some((0, vec![(0, "Weekly groceries".into()), (2, "green".into())]))
         );
         assert_eq!(
-            parsed("NEW color:green  title:a:b "),
-            Some((0, vec![(2, "green".into()), (0, "a:b".into())]))
+            parsed("NEW color=green  title=a=b "),
+            Some((0, vec![(2, "green".into()), (0, "a=b".into())]))
         );
         assert_eq!(parsed("new "), Some((0, vec![])));
-        // Only after a space does `title:` start an argument.
+        // Only after a space does `title=` start an argument.
         assert_eq!(
-            parsed("new icon:subtitle:x"),
-            Some((0, vec![(1, "subtitle:x".into())]))
+            parsed("new icon=subtitle=x"),
+            Some((0, vec![(1, "subtitle=x".into())]))
         );
         assert_eq!(parsed("new"), None);
-        assert_eq!(parsed("old title:a"), None);
+        assert_eq!(parsed("old title=a"), None);
+    }
+
+    #[test]
+    fn parse_reads_names_of_more_than_one_word() {
+        let commands = [
+            Command {
+                name: "task",
+                ..command(&[])
+            },
+            Command {
+                name: "task filter",
+                ..command(const { &[arg("status", ArgKind::Text, false)] })
+            },
+        ];
+        let parsed = |text| parse(&commands, text);
+        assert_eq!(
+            parsed("Task Filter status=done"),
+            Some((1, vec![(0, "done".into())]))
+        );
+        assert_eq!(parsed("task filter "), Some((1, vec![])));
+        assert_eq!(parsed("task filte"), Some((0, vec![])));
+        assert_eq!(parsed("task filter"), Some((0, vec![])));
+        assert_eq!(parsed("taskfilter "), None);
     }
 
     #[test]

@@ -122,6 +122,9 @@ pub fn next_boundary(text: &str, offset: usize) -> usize {
         .unwrap_or(text.len())
 }
 
+/// How opaque `set_faded` text is.
+const FADED: f32 = 0.7;
+
 /// Emitted when the user presses Enter, carrying the current text.
 pub struct Submit(pub SharedString);
 
@@ -157,6 +160,8 @@ pub struct TextInput {
     plain: bool,
     wrap: bool,
     fit_width: bool,
+    /// Drawn fainter, at `FADED` opacity.
+    faded: Option<Range<usize>>,
 }
 
 impl EventEmitter<Submit> for TextInput {}
@@ -182,6 +187,7 @@ impl TextInput {
             plain: false,
             wrap: false,
             fit_width: false,
+            faded: None,
         };
         this.restart_blink(cx);
         this
@@ -216,6 +222,12 @@ impl TextInput {
     /// As `fit_width`, for an input already made.
     pub fn set_fit_width(&mut self, fit_width: bool, cx: &mut Context<Self>) {
         self.fit_width = fit_width;
+        cx.notify();
+    }
+
+    /// Draws the bytes in `range` fainter, until it's set again.
+    pub fn set_faded(&mut self, range: Option<Range<usize>>, cx: &mut Context<Self>) {
+        self.faded = range;
         cx.notify();
     }
 
@@ -824,40 +836,44 @@ impl TextElement {
             (input.content.clone(), style.color)
         };
 
-        let run = TextRun {
-            len: display_text.len(),
-            font: style.font(),
-            color: text_color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
-            vec![
+        let len = display_text.len();
+        let marked = input.marked_range.clone();
+        let faded = input.faded.clone().filter(|_| !input.content.is_empty());
+        // A run between each place the style changes.
+        let mut edges = vec![0, len];
+        for range in [&marked, &faded].into_iter().flatten() {
+            edges.extend([range.start.min(len), range.end.min(len)]);
+        }
+        edges.sort();
+        edges.dedup();
+        // Empty text still needs its one run, of nothing.
+        if edges.len() == 1 {
+            edges.push(0);
+        }
+        let runs = edges
+            .windows(2)
+            .map(|edge| {
+                let within = |range: &Option<Range<usize>>| {
+                    range.as_ref().is_some_and(|range| range.contains(&edge[0]))
+                };
                 TextRun {
-                    len: marked_range.start,
-                    ..run.clone()
-                },
-                TextRun {
-                    len: marked_range.end - marked_range.start,
-                    underline: Some(UnderlineStyle {
-                        color: Some(run.color),
+                    len: edge[1] - edge[0],
+                    font: style.font(),
+                    color: if within(&faded) {
+                        text_color.opacity(FADED)
+                    } else {
+                        text_color
+                    },
+                    background_color: None,
+                    underline: within(&marked).then_some(UnderlineStyle {
+                        color: Some(text_color),
                         thickness: px(1.0),
                         wavy: false,
                     }),
-                    ..run.clone()
-                },
-                TextRun {
-                    len: display_text.len() - marked_range.end,
-                    ..run
-                },
-            ]
-            .into_iter()
-            .filter(|run| run.len > 0)
-            .collect()
-        } else {
-            vec![run]
-        };
+                    strikethrough: None,
+                }
+            })
+            .collect();
         (display_text, runs)
     }
 }

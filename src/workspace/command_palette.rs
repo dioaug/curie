@@ -12,7 +12,7 @@ use crate::components::text_input::{
     Edited, Submit, TextInput, next_boundary, next_word_end, previous_boundary,
     previous_word_start,
 };
-use crate::model::command::{Arg, Command, parse, search};
+use crate::model::command::{Arg, Command, parse, parse_args, search};
 use crate::theme::colors::{ACCENT, DANGER, surface, text};
 
 actions!(
@@ -237,11 +237,15 @@ impl CommandPalette {
     }
 
     /// The name is shown as a word among the fields once picked, rather
-    /// than filling the line.
+    /// than filling the line; what it acts on fainter than what it does.
     fn set_picked(&mut self, picked: Option<usize>, cx: &mut Context<Self>) {
         self.picked = picked;
-        self.query
-            .update(cx, |query, cx| query.set_fit_width(picked.is_some(), cx));
+        // After the `:`.
+        let faded = picked.map(|command| 1..1 + self.commands[command].verb_start());
+        self.query.update(cx, |query, cx| {
+            query.set_fit_width(picked.is_some(), cx);
+            query.set_faded(faded, cx);
+        });
     }
 
     /// Picks `command`, with `values` (by index into its `args`) in its
@@ -286,8 +290,7 @@ impl CommandPalette {
         self.focus(empty.map_or(Position::Tail, Position::Field), window, cx);
     }
 
-    /// A field for one of the `missing` arguments: after those already
-    /// there, but a required one before the optional ones.
+    /// A field for one of the `missing` arguments, which takes the keys.
     fn add_field(
         &mut self,
         index: usize,
@@ -295,6 +298,20 @@ impl CommandPalette {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let at = self.insert_field(index, arg, window, cx);
+        self.tail.update(cx, |tail, cx| tail.clear(cx));
+        self.focus(Position::Field(at), window, cx);
+    }
+
+    /// After the fields already there, but a required one before the
+    /// optional ones; returns where.
+    fn insert_field(
+        &mut self,
+        index: usize,
+        arg: &'static Arg,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
         let at = if arg.optional {
             self.fields.len()
         } else {
@@ -304,8 +321,43 @@ impl CommandPalette {
                 .unwrap_or(self.fields.len())
         };
         self.fields.insert(at, Field::new(index, arg, window, cx));
+        at
+    }
+
+    /// `name=` typed past the fields, or pasted there with values: each
+    /// argument named gets its field, with its value, and the last named
+    /// takes the keys.
+    fn fill_fields(
+        &mut self,
+        values: Vec<(usize, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(command) = self.picked else {
+            return;
+        };
+        let Some(&(last, _)) = values.last() else {
+            return;
+        };
+        for (index, value) in values {
+            let i = match self.fields.iter().position(|field| field.index == index) {
+                Some(i) => i,
+                None => {
+                    let arg = &self.commands[command].args[index];
+                    self.insert_field(index, arg, window, cx)
+                }
+            };
+            // Just `name=` for a field already there keeps its value.
+            if !value.is_empty() {
+                self.fields[i]
+                    .input
+                    .update(cx, |input, cx| input.set_text(value, cx));
+            }
+        }
         self.tail.update(cx, |tail, cx| tail.clear(cx));
-        self.focus(Position::Field(at), window, cx);
+        if let Some(i) = self.fields.iter().position(|field| field.index == last) {
+            self.focus(Position::Field(i), window, cx);
+        }
     }
 
     /// Gives `position` the keys, with the cursor at the end of its text.
@@ -447,6 +499,13 @@ impl CommandPalette {
 
     fn tail_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.tail.read(cx).text().clone();
+        if let Some(command) = self.picked {
+            let values = parse_args(&self.commands[command], &typed);
+            if !values.is_empty() {
+                self.fill_fields(values, window, cx);
+                return;
+            }
+        }
         if let Some(name) = typed.strip_suffix(' ')
             && let Some((index, arg)) = self
                 .missing()
@@ -715,9 +774,9 @@ impl CommandPalette {
         }
     }
 
-    /// Backspace, but in an empty field: it's removed, and the keys go back
-    /// to the field before, or the command's name. Past the fields, they
-    /// just go back.
+    /// Backspace, but in an empty field: it's removed, and the keys go out
+    /// past the fields, as before it was added. Past the fields, they go
+    /// back into the last one, or the command's name.
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
         let position = self.position(window, cx);
         if matches!(position, Position::Search | Position::Name)
@@ -726,14 +785,17 @@ impl CommandPalette {
             cx.propagate();
             return;
         }
-        // Found first: the fields before this one keep their places.
-        let Some(before) = self.before(position) else {
-            return;
-        };
-        if let Position::Field(i) = position {
-            self.fields.remove(i);
+        match position {
+            Position::Field(i) => {
+                self.fields.remove(i);
+                self.focus(Position::Tail, window, cx);
+            }
+            _ => {
+                if let Some(before) = self.before(position) {
+                    self.focus(before, window, cx);
+                }
+            }
         }
-        self.focus(before, window, cx);
     }
 
     /// Only once a command is picked: before, it's all one text anyway.
@@ -985,7 +1047,7 @@ impl CommandPalette {
     }
 
     /// What follows `end`, as it's typed: the rest of its input, each field
-    /// after it as `name:value`, and what's typed past them.
+    /// after it as `name=value`, and what's typed past them.
     fn text_after(&self, end: Caret, cx: &App) -> String {
         let mut text = self.input(end.position).read(cx).text()[end.offset..].to_owned();
         for position in self.positions() {

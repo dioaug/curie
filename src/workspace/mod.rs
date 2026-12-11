@@ -102,7 +102,8 @@ impl Workspace {
                     this.set_mode(None, window, cx);
                     match command.run {
                         Run::TestDialog => {
-                            let view = cx.new(TestDialog::new);
+                            let (title, content) = (command.value("title"), command.value("content"));
+                            let view = cx.new(|cx| TestDialog::new(title, content, cx));
                             this.open_dialog(view, window, cx);
                         }
                         Run::NewEntry | Run::FilterTasks | Run::ClearDone => {}

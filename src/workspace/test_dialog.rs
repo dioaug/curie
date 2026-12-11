@@ -1,6 +1,6 @@
 use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight, Window, div,
-    prelude::*, rgb,
+    SharedString, prelude::*, rgb,
 };
 
 use super::command_list::primary;
@@ -10,12 +10,21 @@ use crate::theme::colors::{surface, text};
 /// What `:dialog test` opens, to try dialogs out with.
 pub struct TestDialog {
     focus_handle: FocusHandle,
+    title: SharedString,
+    content: SharedString,
 }
 
 impl TestDialog {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// Without a title or content, it says what it is.
+    pub fn new(
+        title: Option<SharedString>,
+        content: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
+            title: title.unwrap_or("Test dialog".into()),
+            content: content.unwrap_or("Esc or a click outside closes it.".into()),
         }
     }
 }
@@ -46,13 +55,13 @@ impl Render for TestDialog {
                 div()
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(text::PRIMARY))
-                    .child("Test dialog"),
+                    .child(self.title.clone()),
             )
             .child(
                 div()
                     .text_sm()
                     .text_color(primary(0.6))
-                    .child("Esc or a click outside closes it."),
+                    .child(self.content.clone()),
             );
         Dialog::new(content)
             .centered()

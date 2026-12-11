@@ -99,8 +99,17 @@ struct Field {
 pub struct RunCommand {
     pub run: Run,
     /// Each argument's name and value; those left empty aren't here.
-    #[allow(dead_code, reason = "no command with arguments runs yet")]
     pub values: Vec<(&'static str, SharedString)>,
+}
+
+impl RunCommand {
+    /// The argument `name`'s value, if one was given.
+    pub fn value(&self, name: &str) -> Option<SharedString> {
+        self.values
+            .iter()
+            .find(|(arg, _)| *arg == name)
+            .map(|(_, value)| value.clone())
+    }
 }
 
 /// The `:` was erased.

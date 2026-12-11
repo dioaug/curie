@@ -218,7 +218,20 @@ pub fn sample_commands() -> Vec<Command> {
         Command {
             name: "dialog test",
             description: "Open a dialog, to try it out",
-            args: &[],
+            args: &[
+                Arg {
+                    name: "title",
+                    description: "What it's headed with",
+                    kind: ArgKind::Text,
+                    optional: true,
+                },
+                Arg {
+                    name: "content",
+                    description: "What it says below the title",
+                    kind: ArgKind::Text,
+                    optional: true,
+                },
+            ],
             group: "Developer",
             run: Run::TestDialog,
         },

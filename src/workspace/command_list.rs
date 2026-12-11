@@ -1,10 +1,10 @@
 use gpui::{
-    Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Rgba, Styled, div,
-    prelude::FluentBuilder, px, rgb, rgba,
+    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Rgba,
+    ScrollHandle, Stateful, Styled, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 
 use crate::components::scroll_area::ScrollArea;
-use crate::model::command::Command;
+use crate::model::command::{Arg, ArgKind, Command};
 use crate::theme::colors::{surface, text};
 
 /// For showing a command's arguments while it's hovered.
@@ -13,25 +13,12 @@ const ITEM: &str = "command-item";
 /// A ghost button's hover background, as in the dropdown menu.
 const HIGHLIGHT: u32 = 0xffffff19;
 
-/// Command mode's list, joined below its input: the commands under a header
-/// for each group, in the order given. `selected` is highlighted.
-pub fn command_list(commands: &[Command], selected: Option<usize>) -> Div {
-    let mut items = Vec::new();
-    let mut group = None;
-    for (i, command) in commands.iter().enumerate() {
-        if group != Some(command.group) {
-            group = Some(command.group);
-            items.push(
-                group_header(command.group)
-                    .when(i > 0, |d| d.mt_4())
-                    .into_any_element(),
-            );
-        }
-        items.push(command_item(i, command, selected == Some(i)).into_any_element());
-    }
+/// Command mode's list, joined below its input. `rows` are the scroll
+/// handle's items, in order.
+pub fn list_box(scroll: &ScrollHandle, rows: Vec<AnyElement>) -> Div {
     div()
         // Shrinks to fit the panel, once there are more than fit; then the
-        // commands scroll.
+        // rows scroll.
         .min_h_0()
         .flex()
         .flex_col()
@@ -44,16 +31,17 @@ pub fn command_list(commands: &[Command], selected: Option<usize>) -> Div {
         .bg(rgb(surface::RAISED1))
         .child(
             ScrollArea::new("commands")
+                .track_scroll(scroll)
                 .min_h_0()
                 .p_2()
                 .scrollbar_padding(px(12.))
                 .flex()
                 .flex_col()
-                .children(items),
+                .children(rows),
         )
 }
 
-fn group_header(name: &'static str) -> Div {
+pub fn group_header(name: &'static str) -> Div {
     div()
         .px_3()
         .pt_1()
@@ -67,7 +55,7 @@ fn group_header(name: &'static str) -> Div {
 /// Like a Discord slash command: its name, then the arguments it needs and a
 /// count of the optional ones, with its group at the right; its description
 /// below.
-fn command_item(i: usize, command: &Command, selected: bool) -> impl IntoElement {
+pub fn command_item(id: impl Into<ElementId>, command: &Command, selected: bool) -> Stateful<Div> {
     let optional = command.optional_count();
     let title = div()
         .min_w_0()
@@ -109,15 +97,54 @@ fn command_item(i: usize, command: &Command, selected: bool) -> impl IntoElement
                     )
                 }),
         );
-    let group = div()
-        .flex_none()
-        .text_xs()
-        .text_color(primary(0.4))
-        .child(command.group);
 
-    div()
-        .id(("command", i))
+    item(id, selected)
         .group(ITEM)
+        .child(title_line(title, command.group))
+        .child(description(command.description))
+}
+
+/// An argument to add: its name, what it takes and its description.
+pub fn arg_item(id: impl Into<ElementId>, arg: &Arg, selected: bool) -> Stateful<Div> {
+    item(id, selected).child(arg_details(arg))
+}
+
+/// About the argument being typed, when there's nothing to pick for it: on
+/// one line, its description after its name.
+pub fn info_item(arg: &Arg) -> Div {
+    let title = div()
+        .min_w_0()
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(text::PRIMARY))
+                .child(arg.name),
+        )
+        .child(description(arg.description).min_w_0().truncate());
+    div()
+        .text_sm()
+        .px_3()
+        .py_0()
+        .child(title_line(title, kind_label(&arg.kind)))
+}
+
+pub fn choice_item(
+    id: impl Into<ElementId>,
+    choice: &'static str,
+    selected: bool,
+) -> Stateful<Div> {
+    item(id, selected)
+        .text_color(rgb(text::PRIMARY))
+        .child(choice)
+}
+
+fn item(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
+    div()
+        .id(id)
         // A medium button's.
         .text_sm()
         .flex()
@@ -132,25 +159,51 @@ fn command_item(i: usize, command: &Command, selected: bool) -> impl IntoElement
                 d.hover(|style| style.bg(rgba(HIGHLIGHT)))
             }
         })
+}
+
+fn arg_details(arg: &Arg) -> Div {
+    let name = div()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(text::PRIMARY))
+        .child(arg.name);
+    div()
+        .flex()
+        .flex_col()
+        .child(title_line(name, kind_label(&arg.kind)))
+        .child(description(arg.description))
+}
+
+/// `title` with `label` at the right.
+fn title_line(title: impl IntoElement, label: &'static str) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(title)
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(title)
-                .child(group),
-        )
-        .child(
-            div()
+                .flex_none()
                 .text_xs()
-                .text_color(primary(0.6))
-                .child(command.description),
+                .text_color(primary(0.4))
+                .child(label),
         )
+}
+
+fn description(description: &'static str) -> Div {
+    div().text_xs().text_color(primary(0.6)).child(description)
+}
+
+fn kind_label(kind: &ArgKind) -> &'static str {
+    match kind {
+        ArgKind::Text => "text",
+        ArgKind::Number => "number",
+        ArgKind::Choice(_) => "choice",
+    }
 }
 
 /// The primary text color at `opacity` (0 to 1): the item's texts differ by
 /// it rather than by size.
-fn primary(opacity: f32) -> Rgba {
+pub fn primary(opacity: f32) -> Rgba {
     rgba(text::PRIMARY << 8 | (opacity * 255.).round() as u32)
 }

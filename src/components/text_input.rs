@@ -88,7 +88,7 @@ fn word_range_at(text: &str, offset: usize) -> Range<usize> {
 /// Where Ctrl+Backspace deletes back to, and Ctrl+Left moves to, from byte
 /// `offset`: skips any whitespace left of the cursor, then the word (or
 /// punctuation) before it.
-fn previous_word_start(text: &str, offset: usize) -> usize {
+pub fn previous_word_start(text: &str, offset: usize) -> usize {
     text[..offset]
         .split_word_bound_indices()
         .rev()
@@ -98,13 +98,28 @@ fn previous_word_start(text: &str, offset: usize) -> usize {
 
 /// Where Ctrl+Right moves to from byte `offset`; the mirror of
 /// [`previous_word_start`].
-fn next_word_end(text: &str, offset: usize) -> usize {
+pub fn next_word_end(text: &str, offset: usize) -> usize {
     text[offset..]
         .split_word_bound_indices()
         .find(|(_, segment)| !segment.trim().is_empty())
         .map_or(text.len(), |(start, segment)| {
             offset + start + segment.len()
         })
+}
+
+/// Where Left moves to from byte `offset`: one character (grapheme) back.
+pub fn previous_boundary(text: &str, offset: usize) -> usize {
+    text.grapheme_indices(true)
+        .rev()
+        .find_map(|(idx, _)| (idx < offset).then_some(idx))
+        .unwrap_or(0)
+}
+
+/// Where Right moves to from byte `offset`.
+pub fn next_boundary(text: &str, offset: usize) -> usize {
+    text.grapheme_indices(true)
+        .find_map(|(idx, _)| (idx > offset).then_some(idx))
+        .unwrap_or(text.len())
 }
 
 /// Emitted when the user presses Enter, carrying the current text.
@@ -141,6 +156,7 @@ pub struct TextInput {
     _blink_task: Task<()>,
     plain: bool,
     wrap: bool,
+    fit_width: bool,
 }
 
 impl EventEmitter<Submit> for TextInput {}
@@ -165,6 +181,7 @@ impl TextInput {
             _blink_task: Task::ready(()),
             plain: false,
             wrap: false,
+            fit_width: false,
         };
         this.restart_blink(cx);
         this
@@ -177,6 +194,14 @@ impl TextInput {
         self
     }
 
+    /// As wide as its text (and the cursor after it), rather than filling its
+    /// parent's width: e.g. for a value inside a box that fits it. Squeezed
+    /// narrower, it scrolls as any input does.
+    pub fn fit_width(mut self) -> Self {
+        self.fit_width = true;
+        self
+    }
+
     /// Wraps long text onto more lines, growing taller, instead of scrolling
     /// sideways; so it lays out just like a wrapping text label.
     pub fn wrap(mut self) -> Self {
@@ -186,6 +211,17 @@ impl TextInput {
 
     pub fn text(&self) -> &SharedString {
         &self.content
+    }
+
+    /// As `fit_width`, for an input already made.
+    pub fn set_fit_width(&mut self, fit_width: bool, cx: &mut Context<Self>) {
+        self.fit_width = fit_width;
+        cx.notify();
+    }
+
+    /// Byte offsets into the text; empty, it's the cursor.
+    pub fn selected_range(&self) -> Range<usize> {
+        self.selected_range.clone()
     }
 
     /// Replaces the text and puts the cursor at the end.
@@ -411,7 +447,40 @@ impl TextInput {
         cx.notify()
     }
 
-    fn cursor_offset(&self) -> usize {
+    /// Selects from `anchor` to `head`, where the cursor goes.
+    pub fn select(&mut self, anchor: usize, head: usize, cx: &mut Context<Self>) {
+        if head < anchor {
+            self.select_range(head..anchor, true, cx)
+        } else {
+            self.select_range(anchor..head, false, cx)
+        }
+    }
+
+    /// The selection's fixed end, opposite the cursor.
+    pub fn selection_anchor(&self) -> usize {
+        if self.selection_reversed {
+            self.selected_range.end
+        } else {
+            self.selected_range.start
+        }
+    }
+
+    /// Where the text was last drawn, in the window.
+    pub fn bounds(&self) -> Option<Bounds<Pixels>> {
+        self.last_bounds
+    }
+
+    /// Where a click at `position`, in the window, puts the cursor.
+    pub fn offset_for_position(&self, position: Point<Pixels>) -> usize {
+        self.index_for_mouse_position(position)
+    }
+
+    /// Ends a drag that began in the input, for something else to take over.
+    pub fn stop_selecting(&mut self) {
+        self.is_selecting = false;
+    }
+
+    pub fn cursor_offset(&self) -> usize {
         if self.selection_reversed {
             self.selected_range.start
         } else {
@@ -508,18 +577,11 @@ impl TextInput {
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
-        self.content
-            .grapheme_indices(true)
-            .rev()
-            .find_map(|(idx, _)| (idx < offset).then_some(idx))
-            .unwrap_or(0)
+        previous_boundary(&self.content, offset)
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        self.content
-            .grapheme_indices(true)
-            .find_map(|(idx, _)| (idx > offset).then_some(idx))
-            .unwrap_or(self.content.len())
+        next_boundary(&self.content, offset)
     }
 }
 
@@ -831,6 +893,19 @@ impl Element for TextElement {
         style.size.width = relative(1.).into();
         let line_height = line_height(window);
 
+        if self.input.read(cx).fit_width {
+            let (text, runs) = self.text_and_runs(window, cx);
+            let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+            let line = window
+                .text_system()
+                .shape_line(text, font_size, &runs, None);
+            // Rounded up: a width rounded down in layout would leave the
+            // cursor a fraction outside, and the text scrolled by it.
+            style.size.width = (line.width + CURSOR_WIDTH).ceil().into();
+            style.min_size.width = px(0.).into();
+            style.size.height = line_height.into();
+            return (window.request_layout(style, [], cx), ());
+        }
         if !self.input.read(cx).wrap {
             style.size.height = line_height.into();
             return (window.request_layout(style, [], cx), ());
@@ -1047,7 +1122,14 @@ impl Render for TextInput {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .w_full()
+            .map(|d| {
+                if self.fit_width {
+                    // So the text's width can shrink to what's left.
+                    d.flex().min_w_0()
+                } else {
+                    d.w_full()
+                }
+            })
             .when(!self.plain, |d| {
                 d.px_3()
                     .py_2()

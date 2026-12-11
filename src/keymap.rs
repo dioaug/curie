@@ -9,6 +9,12 @@ use gpui::{App, KeyBinding};
 use crate::actions::{
     Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
 };
+use crate::workspace::command_palette::{
+    Back, Confirm, CopyAll, CutAll, DeleteSelection, ExtendEnd, ExtendHome, ExtendLeft,
+    ExtendRight, ExtendWordLeft, ExtendWordRight, MoveEnd, MoveHome, MoveLeft, MoveRight,
+    MoveWordLeft, MoveWordRight, NextField, PrevField, PasteOver, SelectAll, SelectNext,
+    SelectPrev,
+};
 use crate::workspace::views::task_list::{
     Delete, MoveTaskDown, MoveTaskUp, ToggleDone, ToggleVisual,
 };
@@ -23,17 +29,60 @@ fn bindings() -> Vec<KeyBinding> {
     const SWITCH: &str = "Workspace && mode == switch";
     // While a text field has the keys, `:` and the like are typed into it.
     const TASK_LIST: &str = "TaskList && !TextInput";
+    const PALETTE_FIELD: &str = "CommandPalette > TextInput";
+    // The palette itself has the keys only with a selection across fields.
+    const PALETTE: &str = "CommandPalette && !TextInput";
 
     vec![
         KeyBinding::new("ctrl-s", ToggleSwitchMode, Some("Workspace")),
         KeyBinding::new(
             ":",
             CommandMode,
-            Some("Workspace && mode != switch && !TextInput"),
+            Some("Workspace && mode != switch && mode != command && !TextInput"),
         ),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == command")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == edit")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == new")),
+        KeyBinding::new("down", SelectNext, Some("CommandPalette")),
+        KeyBinding::new("up", SelectPrev, Some("CommandPalette")),
+        KeyBinding::new("tab", NextField, Some("CommandPalette")),
+        KeyBinding::new("shift-tab", PrevField, Some("CommandPalette")),
+        // Bound after a text field's own keys, so these are tried first: each
+        // passes the key on to the field unless it's for the whole command.
+        KeyBinding::new("backspace", Back, Some(PALETTE_FIELD)),
+        KeyBinding::new("left", MoveLeft, Some(PALETTE_FIELD)),
+        KeyBinding::new("right", MoveRight, Some(PALETTE_FIELD)),
+        KeyBinding::new("ctrl-left", MoveWordLeft, Some(PALETTE_FIELD)),
+        KeyBinding::new("ctrl-right", MoveWordRight, Some(PALETTE_FIELD)),
+        KeyBinding::new("secondary-a", SelectAll, Some(PALETTE_FIELD)),
+        KeyBinding::new("secondary-c", CopyAll, Some(PALETTE_FIELD)),
+        KeyBinding::new("secondary-x", CutAll, Some(PALETTE_FIELD)),
+        KeyBinding::new("shift-left", ExtendLeft, Some(PALETTE_FIELD)),
+        KeyBinding::new("shift-right", ExtendRight, Some(PALETTE_FIELD)),
+        KeyBinding::new("ctrl-shift-left", ExtendWordLeft, Some(PALETTE_FIELD)),
+        KeyBinding::new("ctrl-shift-right", ExtendWordRight, Some(PALETTE_FIELD)),
+        KeyBinding::new("shift-home", ExtendHome, Some(PALETTE_FIELD)),
+        KeyBinding::new("shift-end", ExtendEnd, Some(PALETTE_FIELD)),
+        KeyBinding::new("shift-left", ExtendLeft, Some(PALETTE)),
+        KeyBinding::new("shift-right", ExtendRight, Some(PALETTE)),
+        KeyBinding::new("ctrl-shift-left", ExtendWordLeft, Some(PALETTE)),
+        KeyBinding::new("ctrl-shift-right", ExtendWordRight, Some(PALETTE)),
+        KeyBinding::new("shift-home", ExtendHome, Some(PALETTE)),
+        KeyBinding::new("shift-end", ExtendEnd, Some(PALETTE)),
+        KeyBinding::new("left", MoveLeft, Some(PALETTE)),
+        KeyBinding::new("right", MoveRight, Some(PALETTE)),
+        KeyBinding::new("ctrl-left", MoveWordLeft, Some(PALETTE)),
+        KeyBinding::new("ctrl-right", MoveWordRight, Some(PALETTE)),
+        KeyBinding::new("home", MoveHome, Some(PALETTE)),
+        KeyBinding::new("end", MoveEnd, Some(PALETTE)),
+        KeyBinding::new("backspace", DeleteSelection, Some(PALETTE)),
+        KeyBinding::new("delete", DeleteSelection, Some(PALETTE)),
+        KeyBinding::new("ctrl-backspace", DeleteSelection, Some(PALETTE)),
+        KeyBinding::new("secondary-a", SelectAll, Some(PALETTE)),
+        KeyBinding::new("secondary-c", CopyAll, Some(PALETTE)),
+        KeyBinding::new("secondary-x", CutAll, Some(PALETTE)),
+        KeyBinding::new("secondary-v", PasteOver, Some(PALETTE)),
+        KeyBinding::new("enter", Confirm, Some(PALETTE)),
         KeyBinding::new("j", MoveDown, Some(SWITCH)),
         KeyBinding::new("down", MoveDown, Some(SWITCH)),
         KeyBinding::new("k", MoveUp, Some(SWITCH)),
@@ -100,7 +149,9 @@ mod tests {
     const EDIT: &[&str] = &["Workspace", "TaskList mode=edit", "TextInput"];
     const NEW: &[&str] = &["Workspace", "TaskList mode=new", "TextInput"];
     const SWITCH: &[&str] = &["Workspace mode=switch"];
-    const COMMAND: &[&str] = &["Workspace mode=command", "TextInput"];
+    const COMMAND: &[&str] = &["Workspace mode=command", "CommandPalette", "TextInput"];
+    /// A selection across the palette's fields: the palette has the keys.
+    const PALETTE: &[&str] = &["Workspace mode=command", "CommandPalette"];
     /// A sidebar item's title being edited.
     const TITLE: &[&str] = &["Workspace mode=edit", "TextInput"];
     /// A new sidebar item's title being typed.
@@ -112,7 +163,7 @@ mod tests {
         assert!(runs(":", NORMAL, &CommandMode));
         assert!(runs(":", VISUAL, &CommandMode));
         assert!(runs(":", BOARD, &CommandMode));
-        for contexts in [EDIT, NEW, SWITCH, COMMAND, TITLE, NEW_TITLE] {
+        for contexts in [EDIT, NEW, SWITCH, COMMAND, PALETTE, TITLE, NEW_TITLE] {
             assert!(action_for(":", contexts).is_none());
         }
     }
@@ -174,6 +225,64 @@ mod tests {
         assert!(runs("shift-o", VISUAL, &NewAbove));
         assert!(runs("o", SWITCH, &NewBelow));
         assert!(runs("shift-o", SWITCH, &NewAbove));
+    }
+
+    #[test]
+    fn the_command_palette_has_its_own_keys() {
+        assert!(runs("down", COMMAND, &SelectNext));
+        assert!(runs("up", COMMAND, &SelectPrev));
+        assert!(runs("tab", COMMAND, &NextField));
+        assert!(runs("shift-tab", COMMAND, &PrevField));
+        assert!(runs("backspace", COMMAND, &Back));
+        assert!(runs("left", COMMAND, &MoveLeft));
+        assert!(runs("right", COMMAND, &MoveRight));
+        assert!(runs("ctrl-left", COMMAND, &MoveWordLeft));
+        assert!(runs("ctrl-right", COMMAND, &MoveWordRight));
+        assert!(runs("ctrl-a", COMMAND, &SelectAll));
+        assert!(runs("ctrl-c", COMMAND, &CopyAll));
+        assert!(runs("ctrl-x", COMMAND, &CutAll));
+        for key in ["backspace", "left", "ctrl-left", "ctrl-a", "ctrl-c"] {
+            assert!(action_for(key, EDIT).is_none(), "{key}");
+        }
+        for key in ["j", "g", "i", "o", "space", "enter"] {
+            assert!(action_for(key, COMMAND).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn selecting_goes_on_across_the_palette_fields() {
+        for contexts in [COMMAND, PALETTE] {
+            assert!(runs("shift-left", contexts, &ExtendLeft));
+            assert!(runs("shift-right", contexts, &ExtendRight));
+            assert!(runs("ctrl-shift-left", contexts, &ExtendWordLeft));
+            assert!(runs("ctrl-shift-right", contexts, &ExtendWordRight));
+            assert!(runs("shift-home", contexts, &ExtendHome));
+            assert!(runs("shift-end", contexts, &ExtendEnd));
+        }
+        for key in ["shift-left", "ctrl-shift-right", "shift-home"] {
+            assert!(action_for(key, EDIT).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_selection_across_fields_takes_the_fields_keys() {
+        assert!(runs("left", PALETTE, &MoveLeft));
+        assert!(runs("ctrl-right", PALETTE, &MoveWordRight));
+        assert!(runs("home", PALETTE, &MoveHome));
+        assert!(runs("backspace", PALETTE, &DeleteSelection));
+        assert!(runs("delete", PALETTE, &DeleteSelection));
+        assert!(runs("ctrl-a", PALETTE, &SelectAll));
+        assert!(runs("ctrl-c", PALETTE, &CopyAll));
+        assert!(runs("ctrl-v", PALETTE, &PasteOver));
+        assert!(runs("enter", PALETTE, &Confirm));
+        // Typed over it, not run.
+        for key in ["j", "g", "space"] {
+            assert!(action_for(key, PALETTE).is_none(), "{key}");
+        }
+        // In a field, they're the field's own.
+        for key in ["home", "delete", "ctrl-v"] {
+            assert!(action_for(key, COMMAND).is_none(), "{key}");
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
-mod command_input;
 mod command_list;
+pub mod command_palette;
 mod entry;
 pub mod views;
 
@@ -16,10 +16,9 @@ use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::sidebar::{SidebarItem, sidebar};
 use crate::mode::WorkspaceMode;
-use crate::model::command::{Command, sample_commands};
+use crate::model::command::sample_commands;
 use crate::model::task::{Tasks, sample_tasks};
-use command_input::{CommandInput, Dismiss};
-use command_list::command_list;
+use command_palette::{CommandPalette, Dismiss, RunCommand};
 use entry::{Entry, EntryView};
 use views::board::BoardView;
 use views::task_list::TaskListView;
@@ -37,8 +36,7 @@ actions!(
 pub struct Workspace {
     /// Has the keys in Switch mode.
     focus_handle: FocusHandle,
-    command_input: Entity<CommandInput>,
-    commands: Vec<Command>,
+    command_palette: Entity<CommandPalette>,
     /// Edits a sidebar item's title, in place, or a new one's.
     title_editor: Entity<TextInput>,
     /// The entry whose title is edited, in Edit mode; in New mode, where the
@@ -59,8 +57,8 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        let command_input = cx.new(CommandInput::new);
-        let command_focus = command_input.focus_handle(cx);
+        let command_palette = cx.new(|cx| CommandPalette::new(sample_commands(), window, cx));
+        let command_focus = command_palette.focus_handle(cx);
         let title_editor = cx.new(|cx| TextInput::new("Title", cx).plain());
         let title_focus = title_editor.focus_handle(cx);
         let entries = vec![
@@ -86,11 +84,15 @@ impl Workspace {
         let next_id = entries.len() as u64;
 
         let _subscriptions = vec![
-            cx.subscribe_in(&command_input, window, |this, _, _: &Submit, window, cx| {
-                this.set_mode(None, window, cx);
-            }),
             cx.subscribe_in(
-                &command_input,
+                &command_palette,
+                window,
+                |this, _, _: &RunCommand, window, cx| {
+                    this.set_mode(None, window, cx);
+                },
+            ),
+            cx.subscribe_in(
+                &command_palette,
                 window,
                 |this, _, _: &Dismiss, window, cx| {
                     this.set_mode(None, window, cx);
@@ -102,7 +104,7 @@ impl Workspace {
             // However the keys leave (Esc, Enter, a click elsewhere), the mode
             // that had them ends; but not when the window is deactivated,
             // which gpui reports as a blur too: the keys come back to it.
-            cx.on_blur(&command_focus, window, |this, window, cx| {
+            cx.on_focus_out(&command_focus, window, |this, _, window, cx| {
                 if window.is_window_active() && this.mode == Some(WorkspaceMode::Command) {
                     this.mode_ended(cx);
                 }
@@ -134,8 +136,7 @@ impl Workspace {
 
         Self {
             focus_handle,
-            command_input,
-            commands: sample_commands(),
+            command_palette,
             title_editor,
             editing: 0,
             after_edit: None,
@@ -163,7 +164,9 @@ impl Workspace {
         self.mode = mode;
         match mode {
             Some(WorkspaceMode::Switch) => window.focus(&self.focus_handle),
-            Some(WorkspaceMode::Command) => window.focus(&self.command_input.focus_handle(cx)),
+            Some(WorkspaceMode::Command) => self
+                .command_palette
+                .update(cx, |palette, cx| palette.reset(window, cx)),
             Some(WorkspaceMode::Edit | WorkspaceMode::New) => {
                 window.focus(&self.title_editor.focus_handle(cx))
             }
@@ -305,7 +308,6 @@ impl Workspace {
     }
 
     fn command_mode(&mut self, _: &CommandMode, window: &mut Window, cx: &mut Context<Self>) {
-        self.command_input.update(cx, |input, cx| input.reset(cx));
         self.set_mode(Some(WorkspaceMode::Command), window, cx);
     }
 
@@ -334,8 +336,6 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The first is the one Enter will run, once commands run.
-        let commands = command_list(&self.commands, Some(0));
         let command_area = div()
             .absolute()
             .top_0()
@@ -389,8 +389,7 @@ impl Render for Workspace {
                                 window.prevent_default();
                                 cx.stop_propagation();
                             })
-                            .child(self.command_input.clone())
-                            .child(commands),
+                            .child(self.command_palette.clone()),
                     ),
             );
 

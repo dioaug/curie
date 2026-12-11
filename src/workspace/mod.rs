@@ -1,25 +1,28 @@
 mod command_list;
 pub mod command_palette;
 mod entry;
+mod test_dialog;
 pub mod views;
 
 use gpui::{
-    BoxShadow, Context, Entity, FocusHandle, Focusable, KeyContext, MouseButton, SharedString,
-    Subscription, Window, actions, div, hsla, point, prelude::*, px, rgba,
+    AnyView, Context, DismissEvent, Entity, FocusHandle, Focusable, KeyContext, ManagedView,
+    MouseButton, SharedString, Subscription, Window, actions, div, prelude::*,
 };
 
 use crate::actions::{
     Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
 };
 use crate::assets::PLACEHOLDER_ICON;
+use crate::components::dialog::Dialog;
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::sidebar::{SidebarItem, sidebar};
 use crate::mode::WorkspaceMode;
-use crate::model::command::sample_commands;
+use crate::model::command::{Run, sample_commands};
 use crate::model::task::{Tasks, sample_tasks};
 use command_palette::{CommandPalette, Dismiss, RunCommand};
 use entry::{Entry, EntryView};
+use test_dialog::TestDialog;
 use views::board::BoardView;
 use views::task_list::TaskListView;
 
@@ -51,7 +54,15 @@ pub struct Workspace {
     sidebar_cursor: usize,
     sidebar_compact: bool,
     entries: Vec<Entry>,
+    /// Over everything, with the keys, until it's closed.
+    dialog: Option<OpenDialog>,
     _subscriptions: Vec<Subscription>,
+}
+
+struct OpenDialog {
+    view: AnyView,
+    /// Its `DismissEvent`, which closes it.
+    _subscription: Subscription,
 }
 
 impl Workspace {
@@ -87,8 +98,15 @@ impl Workspace {
             cx.subscribe_in(
                 &command_palette,
                 window,
-                |this, _, _: &RunCommand, window, cx| {
+                |this, _, command: &RunCommand, window, cx| {
                     this.set_mode(None, window, cx);
+                    match command.run {
+                        Run::TestDialog => {
+                            let view = cx.new(TestDialog::new);
+                            this.open_dialog(view, window, cx);
+                        }
+                        Run::NewEntry | Run::FilterTasks | Run::ClearDone => {}
+                    }
                 },
             ),
             cx.subscribe_in(
@@ -146,7 +164,38 @@ impl Workspace {
             sidebar_cursor: 0,
             sidebar_compact: true,
             entries,
+            dialog: None,
             _subscriptions,
+        }
+    }
+
+    /// Shows `view` over everything, and gives it the keys. It draws itself
+    /// in a `Dialog`, as it likes; Esc or its `DismissEvent` closes it.
+    pub fn open_dialog<V: ManagedView>(
+        &mut self,
+        view: Entity<V>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode.is_some() {
+            self.set_mode(None, window, cx);
+        }
+        let _subscription = cx.subscribe_in(&view, window, |this, _, _: &DismissEvent, window, cx| {
+            this.close_dialog(window, cx)
+        });
+        window.focus(&view.focus_handle(cx));
+        self.dialog = Some(OpenDialog {
+            view: view.into(),
+            _subscription,
+        });
+        cx.notify();
+    }
+
+    /// The keys go back to the open view.
+    fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.take().is_some() {
+            window.focus(&self.open_view().focus_handle(cx));
+            cx.notify();
         }
     }
 
@@ -336,62 +385,24 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let command_area = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            // Black at 20%, over the whole window.
-            .bg(rgba(0x00000033))
-            // Keeps the pointer from what's under it.
-            .occlude()
-            // Clicking outside the panel leaves Command mode and hides it.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.set_mode(None, window, cx)),
-            )
-            .p_4()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .size_full()
-                    // 480×530 content plus the padding on each side.
-                    .max_w(px(480. + 32.))
-                    .max_h(px(530.))
-                    .p_4()
-                    .py_0()
-                    // Not a block: there, the panel's `max_h_full` is ignored
-                    // and it grows past the bottom with its list.
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .w_full()
-                            .max_h_full()
-                            .flex()
-                            .flex_col()
-                            .p_0p5()
-                            .rounded_xl()
-                            // Black at 80%.
-                            .bg(rgba(0x000000cc))
-                            .shadow(vec![BoxShadow {
-                                color: hsla(0., 0., 0., 0.7),
-                                offset: point(px(0.), px(8.)),
-                                blur_radius: px(20.),
-                                spread_radius: px(-6.),
-                            }])
-                            // Keeps the focus in the input, so clicking the
-                            // panel doesn't end Command mode.
-                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            })
-                            .child(self.command_palette.clone()),
-                    ),
-            );
+        let command_area = Dialog::new(self.command_palette.clone()).on_dismiss(cx.listener(
+            |this, _, window, cx| this.set_mode(None, window, cx),
+        ));
+        let open_dialog = self.dialog.as_ref().map(|open| {
+            div()
+                // Over the window, as the dialog it holds.
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .key_context("Dialog")
+                // Its view can take Esc first, e.g. to ask before closing.
+                .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                    this.close_dialog(window, cx)
+                }))
+                .child(open.view.clone())
+        });
 
         app_wrapper()
             .key_context(self.key_context())
@@ -474,5 +485,6 @@ impl Render for Workspace {
             .when(self.mode == Some(WorkspaceMode::Command), |d| {
                 d.child(command_area)
             })
+            .children(open_dialog)
     }
 }

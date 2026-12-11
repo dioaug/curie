@@ -12,7 +12,7 @@ use crate::components::text_input::{
     Edited, Submit, TextInput, next_boundary, next_word_end, previous_boundary,
     previous_word_start,
 };
-use crate::model::command::{Arg, Command, parse, parse_args, search};
+use crate::model::command::{Arg, Command, Run, parse, parse_args, search};
 use crate::theme::colors::{ACCENT, DANGER, surface, text};
 
 actions!(
@@ -96,10 +96,10 @@ struct Field {
 }
 
 /// Enter, with every argument the command needs, and each accepted.
-#[allow(dead_code, reason = "no command runs yet")]
 pub struct RunCommand {
-    pub name: &'static str,
+    pub run: Run,
     /// Each argument's name and value; those left empty aren't here.
+    #[allow(dead_code, reason = "no command with arguments runs yet")]
     pub values: Vec<(&'static str, SharedString)>,
 }
 
@@ -693,7 +693,7 @@ impl CommandPalette {
                     })
                     .collect();
                 cx.emit(RunCommand {
-                    name: command.name,
+                    run: command.run,
                     values,
                 });
             }

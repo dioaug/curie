@@ -34,12 +34,14 @@ fn bindings() -> Vec<KeyBinding> {
     const PALETTE: &str = "CommandPalette && !TextInput";
 
     vec![
-        KeyBinding::new("ctrl-s", ToggleSwitchMode, Some("Workspace")),
+        // A dialog keeps the keys till it's closed.
+        KeyBinding::new("ctrl-s", ToggleSwitchMode, Some("Workspace && !Dialog")),
         KeyBinding::new(
             ":",
             CommandMode,
-            Some("Workspace && mode != switch && mode != command && !TextInput"),
+            Some("Workspace && mode != switch && mode != command && !TextInput && !Dialog"),
         ),
+        KeyBinding::new("escape", Cancel, Some("Dialog")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == command")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == edit")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == new")),
@@ -159,6 +161,7 @@ mod tests {
     const NEW: &[&str] = &["Workspace", "TaskList mode=new", "TextInput"];
     const SWITCH: &[&str] = &["Workspace mode=switch"];
     const COMMAND: &[&str] = &["Workspace mode=command", "CommandPalette", "TextInput"];
+    const DIALOG: &[&str] = &["Workspace", "Dialog"];
     /// A selection across the palette's fields: the palette has the keys.
     const PALETTE: &[&str] = &["Workspace mode=command", "CommandPalette"];
     /// A sidebar item's title being edited.
@@ -293,6 +296,14 @@ mod tests {
         // In a field, they're the field's own.
         for key in ["home", "delete", "ctrl-v"] {
             assert!(action_for(key, COMMAND).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_dialog_keeps_the_keys() {
+        assert!(runs("escape", DIALOG, &Cancel));
+        for key in [":", "ctrl-s", "j", "ctrl-l"] {
+            assert!(action_for(key, DIALOG).is_none(), "{key}");
         }
     }
 

@@ -5,6 +5,17 @@ pub struct Command {
     pub args: &'static [Arg],
     /// What it belongs to. The list groups commands by it.
     pub group: &'static str,
+    pub run: Run,
+}
+
+/// What a command does, for the workspace to do it: named apart from the
+/// command, which can be renamed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Run {
+    NewEntry,
+    FilterTasks,
+    ClearDone,
+    TestDialog,
 }
 
 pub struct Arg {
@@ -151,7 +162,7 @@ pub fn parse_args(command: &Command, rest: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// Examples to lay the command list out with: none of them run yet.
+/// Examples to lay the command list out with: only `Run::TestDialog` runs yet.
 pub fn sample_commands() -> Vec<Command> {
     vec![
         Command {
@@ -178,6 +189,7 @@ pub fn sample_commands() -> Vec<Command> {
                 },
             ],
             group: "Workspace",
+            run: Run::NewEntry,
         },
         Command {
             name: "task filter",
@@ -189,6 +201,7 @@ pub fn sample_commands() -> Vec<Command> {
                 optional: false,
             }],
             group: "Tasks",
+            run: Run::FilterTasks,
         },
         Command {
             name: "task clear",
@@ -200,6 +213,14 @@ pub fn sample_commands() -> Vec<Command> {
                 optional: true,
             }],
             group: "Tasks",
+            run: Run::ClearDone,
+        },
+        Command {
+            name: "dialog test",
+            description: "Open a dialog, to try it out",
+            args: &[],
+            group: "Developer",
+            run: Run::TestDialog,
         },
     ]
 }
@@ -223,6 +244,7 @@ mod tests {
             description: "",
             args,
             group: "",
+            run: Run::NewEntry,
         }
     }
 

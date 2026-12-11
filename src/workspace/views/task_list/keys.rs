@@ -19,6 +19,9 @@ actions!(
         /// neighbour; in New mode, where the new task goes.
         MoveTaskDown,
         MoveTaskUp,
+        /// The filter to the right of the current one, or to the left.
+        NextFilter,
+        PrevFilter,
     ]
 );
 
@@ -94,6 +97,12 @@ impl TaskListView {
             }))
             .on_action(on::<MoveTaskDown>(cx, |this, _, _| this.move_task(true)))
             .on_action(on::<MoveTaskUp>(cx, |this, _, _| this.move_task(false)))
+            .on_action(on::<NextFilter>(cx, |this, window, cx| {
+                this.set_filter(this.filter.step(true), window, cx)
+            }))
+            .on_action(on::<PrevFilter>(cx, |this, window, cx| {
+                this.set_filter(this.filter.step(false), window, cx)
+            }))
     }
 
     /// Any key closes a task's menu, and unpins the task a click toggled.

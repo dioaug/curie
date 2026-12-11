@@ -16,7 +16,7 @@ use crate::workspace::command_palette::{
     SelectPrev,
 };
 use crate::workspace::views::task_list::{
-    Delete, MoveTaskDown, MoveTaskUp, ToggleDone, ToggleVisual,
+    Delete, MoveTaskDown, MoveTaskUp, NextFilter, PrevFilter, ToggleDone, ToggleVisual,
 };
 use crate::workspace::{CommandMode, OpenEntry, ToggleSwitchMode};
 
@@ -45,7 +45,10 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == new")),
         KeyBinding::new("down", SelectNext, Some("CommandPalette")),
         KeyBinding::new("up", SelectPrev, Some("CommandPalette")),
+        KeyBinding::new("ctrl-j", SelectNext, Some("CommandPalette")),
+        KeyBinding::new("ctrl-k", SelectPrev, Some("CommandPalette")),
         KeyBinding::new("tab", NextField, Some("CommandPalette")),
+        KeyBinding::new("ctrl-space", NextField, Some("CommandPalette")),
         KeyBinding::new("shift-tab", PrevField, Some("CommandPalette")),
         // Bound after a text field's own keys, so these are tried first: each
         // passes the key on to the field unless it's for the whole command.
@@ -85,8 +88,10 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", Confirm, Some(PALETTE)),
         KeyBinding::new("j", MoveDown, Some(SWITCH)),
         KeyBinding::new("down", MoveDown, Some(SWITCH)),
+        KeyBinding::new("ctrl-j", MoveDown, Some(SWITCH)),
         KeyBinding::new("k", MoveUp, Some(SWITCH)),
         KeyBinding::new("up", MoveUp, Some(SWITCH)),
+        KeyBinding::new("ctrl-k", MoveUp, Some(SWITCH)),
         KeyBinding::new("g", MoveToTop, Some(SWITCH)),
         KeyBinding::new("shift-g", MoveToBottom, Some(SWITCH)),
         KeyBinding::new("i", Edit, Some(SWITCH)),
@@ -100,8 +105,12 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", Cancel, Some("TaskList")),
         KeyBinding::new("j", MoveDown, Some(TASK_LIST)),
         KeyBinding::new("down", MoveDown, Some(TASK_LIST)),
+        KeyBinding::new("ctrl-j", MoveDown, Some(TASK_LIST)),
         KeyBinding::new("k", MoveUp, Some(TASK_LIST)),
         KeyBinding::new("up", MoveUp, Some(TASK_LIST)),
+        KeyBinding::new("ctrl-k", MoveUp, Some(TASK_LIST)),
+        KeyBinding::new("ctrl-l", NextFilter, Some(TASK_LIST)),
+        KeyBinding::new("ctrl-h", PrevFilter, Some(TASK_LIST)),
         KeyBinding::new("g", MoveToTop, Some(TASK_LIST)),
         KeyBinding::new("shift-g", MoveToBottom, Some(TASK_LIST)),
         KeyBinding::new("i", Edit, Some("TaskList && mode == normal")),
@@ -115,8 +124,8 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("space", ToggleDone, Some(TASK_LIST)),
         KeyBinding::new("enter", ToggleDone, Some(TASK_LIST)),
         KeyBinding::new("d", Delete, Some(TASK_LIST)),
-        KeyBinding::new("ctrl-j", MoveTaskDown, Some("TaskList && mode != edit")),
-        KeyBinding::new("ctrl-k", MoveTaskUp, Some("TaskList && mode != edit")),
+        KeyBinding::new("ctrl-shift-j", MoveTaskDown, Some("TaskList && mode != edit")),
+        KeyBinding::new("ctrl-shift-k", MoveTaskUp, Some("TaskList && mode != edit")),
     ]
 }
 
@@ -232,6 +241,8 @@ mod tests {
         assert!(runs("down", COMMAND, &SelectNext));
         assert!(runs("up", COMMAND, &SelectPrev));
         assert!(runs("tab", COMMAND, &NextField));
+        assert!(runs("ctrl-space", COMMAND, &NextField));
+        assert!(runs("ctrl-space", PALETTE, &NextField));
         assert!(runs("shift-tab", COMMAND, &PrevField));
         assert!(runs("backspace", COMMAND, &Back));
         assert!(runs("left", COMMAND, &MoveLeft));
@@ -286,10 +297,33 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_j_moves_tasks_except_while_editing() {
-        assert!(runs("ctrl-j", NORMAL, &MoveTaskDown));
-        assert!(runs("ctrl-j", VISUAL, &MoveTaskDown));
-        assert!(runs("ctrl-j", NEW, &MoveTaskDown));
+    fn ctrl_shift_j_moves_tasks_except_while_editing() {
+        assert!(runs("ctrl-shift-j", NORMAL, &MoveTaskDown));
+        assert!(runs("ctrl-shift-j", VISUAL, &MoveTaskDown));
+        assert!(runs("ctrl-shift-j", NEW, &MoveTaskDown));
+        assert!(runs("ctrl-shift-k", NORMAL, &MoveTaskUp));
+        assert!(action_for("ctrl-shift-j", EDIT).is_none());
+    }
+
+    #[test]
+    fn ctrl_j_and_k_move_as_j_and_k_do() {
+        for contexts in [NORMAL, VISUAL, SWITCH] {
+            assert!(runs("ctrl-j", contexts, &MoveDown));
+            assert!(runs("ctrl-k", contexts, &MoveUp));
+        }
+        assert!(runs("ctrl-j", COMMAND, &SelectNext));
+        assert!(runs("ctrl-k", COMMAND, &SelectPrev));
         assert!(action_for("ctrl-j", EDIT).is_none());
+    }
+
+    #[test]
+    fn ctrl_h_and_l_change_the_filter() {
+        for contexts in [NORMAL, VISUAL] {
+            assert!(runs("ctrl-l", contexts, &NextFilter));
+            assert!(runs("ctrl-h", contexts, &PrevFilter));
+        }
+        for contexts in [EDIT, NEW, SWITCH, COMMAND] {
+            assert!(action_for("ctrl-l", contexts).is_none());
+        }
     }
 }

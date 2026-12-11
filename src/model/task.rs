@@ -11,6 +11,17 @@ pub enum Filter {
 impl Filter {
     pub const ALL: [Filter; 3] = [Filter::All, Filter::InProgress, Filter::Done];
 
+    /// The next one along `ALL`, as the tabs show them; the last stays.
+    pub fn step(self, forward: bool) -> Filter {
+        let i = Self::ALL.iter().position(|&filter| filter == self).unwrap_or(0);
+        let i = if forward {
+            (i + 1).min(Self::ALL.len() - 1)
+        } else {
+            i.saturating_sub(1)
+        };
+        Self::ALL[i]
+    }
+
     pub fn matches(self, task: &Task) -> bool {
         match self {
             Filter::All => true,
@@ -273,5 +284,14 @@ mod tests {
         assert_eq!(list.count(Filter::All), 3);
         assert_eq!(list.count(Filter::InProgress), 2);
         assert_eq!(list.count(Filter::Done), 1);
+    }
+
+    #[test]
+    fn filter_steps_stop_at_the_ends() {
+        assert!(Filter::All.step(true) == Filter::InProgress);
+        assert!(Filter::InProgress.step(true) == Filter::Done);
+        assert!(Filter::Done.step(true) == Filter::Done);
+        assert!(Filter::Done.step(false) == Filter::InProgress);
+        assert!(Filter::All.step(false) == Filter::All);
     }
 }

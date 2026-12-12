@@ -4,10 +4,10 @@ pub mod card_dialog;
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, KeyContext, MouseButton,
-    ParentElement, Pixels, Render, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Subscription, Window, actions, div,
+    AnyElement, App, AppContext, Axis, Bounds, Context, Div, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, KeyContext,
+    MouseButton, ParentElement, Pixels, Render, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, Window, actions, div, point,
     prelude::FluentBuilder, px, rgb, rgba, transparent_black,
 };
 
@@ -15,7 +15,9 @@ use crate::actions::{
     Cancel, Delete, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove,
     NewBelow, NextTab, PrevTab, ToggleVisual,
 };
-use crate::components::scroll_area::ScrollArea;
+use crate::components::scroll_area::{
+    ScrollArea, edge_fades, rerender_on_scroll_change, reveal_column,
+};
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::main_content::{
     FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, main_content, main_content_footer,
@@ -56,6 +58,7 @@ actions!(
 );
 
 const COLUMN_WIDTH: Pixels = px(320.);
+const COLUMN_GAP: Pixels = px(24.);
 
 /// The footer's tabs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -229,11 +232,20 @@ impl BoardView {
     }
 
     fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
-        self.board_scroll.scroll_to_item(self.column);
+        self.reveal_column(self.column);
         if let Some(scroll) = self.column_scrolls.get(self.column) {
             scroll.scroll_to_item(self.card);
         }
         cx.notify();
+    }
+
+    /// Clear of the board's faded edges, as the task list's rows, so there's
+    /// room to see the columns next to it.
+    fn reveal_column(&self, column: usize) {
+        match self.board_scroll.bounds_for_item(column) {
+            Some(bounds) => reveal_column(&self.board_scroll, bounds),
+            None => self.board_scroll.scroll_to_item(column),
+        }
     }
 
     /// What Visual mode selects: cards in the cursor's column on the Cards
@@ -397,7 +409,24 @@ impl BoardView {
         self.enter_mode(Mode::New, window, cx);
         match self.tab {
             BoardTab::Cards => self.column_scrolls[self.column].scroll_to_item(self.new_at),
-            BoardTab::Columns => self.board_scroll.scroll_to_item(self.new_at),
+            BoardTab::Columns => self.reveal_new_column(),
+        }
+    }
+
+    /// Clear of the faded edges, as `reveal_column`, though it isn't laid out
+    /// yet: it will be where the column at `new_at` is, or past the last.
+    fn reveal_new_column(&self) {
+        let scroll = &self.board_scroll;
+        let bounds = scroll.bounds_for_item(self.new_at).or_else(|| {
+            let last = scroll.bounds_for_item(self.new_at.checked_sub(1)?)?;
+            Some(Bounds::new(
+                point(last.right() + COLUMN_GAP, last.top()),
+                last.size,
+            ))
+        });
+        match bounds {
+            Some(bounds) => reveal_column(scroll, bounds),
+            None => scroll.scroll_to_item(self.new_at),
         }
     }
 
@@ -462,7 +491,7 @@ impl BoardView {
                 self.card = 0;
             }
         }
-        self.board_scroll.scroll_to_item(self.column);
+        self.reveal_column(self.column);
         self.column_scrolls[self.column].scroll_to_item(self.card);
     }
 
@@ -922,24 +951,39 @@ impl Render for BoardView {
             )
             .child(main_content_header(header, None))
             .child(main_content(
+                // Holds the fades over the board's sides.
                 div()
-                    .id("board")
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .items_start()
-                    .gap_6()
-                    .px(WIDE_PADDING)
-                    .py_3()
-                    .overflow_x_scroll()
-                    .track_scroll(&self.board_scroll)
-                    .children(columns)
-                    .map(|mut board| {
-                        // gpui otherwise turns the vertical wheel into a
-                        // horizontal scroll here, where only x scrolls.
-                        board.style().restrict_scroll_to_axis = Some(true);
-                        board
-                    }),
+                    .child(
+                        div()
+                            .id("board")
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_start()
+                            .gap(COLUMN_GAP)
+                            .px(WIDE_PADDING)
+                            .py_3()
+                            .overflow_x_scroll()
+                            .track_scroll(&self.board_scroll)
+                            .children(columns)
+                            .map(|mut board| {
+                                // gpui otherwise turns the vertical wheel into
+                                // a horizontal scroll here, where only x
+                                // scrolls.
+                                board.style().restrict_scroll_to_axis = Some(true);
+                                board
+                            }),
+                    )
+                    .children(edge_fades(
+                        &self.board_scroll,
+                        rgb(surface::BASE).into(),
+                        Axis::Horizontal,
+                    ))
+                    .child(rerender_on_scroll_change(&self.board_scroll)),
             ))
             .child(main_content_footer(
                 div()

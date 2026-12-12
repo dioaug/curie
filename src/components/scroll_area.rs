@@ -13,10 +13,11 @@ use std::mem;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, DragMoveEvent, ElementId,
-    EmptyView, EntityId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, RenderOnce, ScrollHandle, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    canvas, div, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px, rgba,
+    Animation, AnimationExt, AnyElement, App, AppContext, Axis, Bounds, Div, DragMoveEvent,
+    ElementId, EmptyView, EntityId, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, RenderOnce, ScrollHandle, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, canvas, div, linear_color_stop, linear_gradient, point,
+    prelude::FluentBuilder, px, rgba,
 };
 
 /// Fully shown, after scrolling, before it starts to fade.
@@ -277,34 +278,9 @@ impl RenderOnce for ScrollArea {
         let fading = !hover && !held && state_now.showing();
         let area = state.entity_id();
 
-        // Each edge's fade strengthens over the first `EDGE_FADE` scrolled away
-        // from that end, so it doesn't pop in.
-        let fades = self.fade.map(|color| {
-            let max = handle.max_offset().height;
-            // A wheel scroll moves the offset past the ends until the next
-            // layout clamps it, so clamp here too: else a fade flashes for a
-            // frame, even in a list that doesn't scroll.
-            let scrolled = (-handle.offset().y).clamp(px(0.), max);
-            let left = max - scrolled;
-            let strength = |distance: Pixels| (distance / EDGE_FADE).clamp(0., 1.);
-            let fade = |angle: f32, strength: f32| {
-                // From transparent to the background, towards the edge.
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .h(EDGE_FADE)
-                    .bg(linear_gradient(
-                        angle,
-                        linear_color_stop(color.opacity(0.), 0.),
-                        linear_color_stop(color.opacity(strength), 1.),
-                    ))
-            };
-            [
-                (strength(scrolled) > 0.).then(|| fade(0., strength(scrolled)).top_0()),
-                (strength(left) > 0.).then(|| fade(180., strength(left)).bottom_0()),
-            ]
-        });
+        let fades = self
+            .fade
+            .map(|color| edge_fades(&handle, color, Axis::Vertical));
         let thumb = Thumb::new(&handle).filter(|_| shown);
 
         let (outer, inner) = split_style(self.style);
@@ -460,10 +436,77 @@ impl RenderOnce for ScrollArea {
             .flex()
             .flex_col()
             .child(viewport)
-            .children(fades.into_iter().flatten().flatten())
+            .children(fades.into_iter().flatten())
             .children(scrollbar)
             .child(check)
     }
+}
+
+/// Over a scrolling box's two ends, gradients from transparent to `color`,
+/// the box's background, so its content fades out there. Each strengthens
+/// over the first `EDGE_FADE` scrolled away from its end, so it doesn't pop
+/// in. Placed absolutely, over the box: their parent is the box's, relative,
+/// and the same size.
+pub fn edge_fades(handle: &ScrollHandle, color: Hsla, axis: Axis) -> Vec<Div> {
+    let (offset, max) = match axis {
+        Axis::Vertical => (handle.offset().y, handle.max_offset().height),
+        Axis::Horizontal => (handle.offset().x, handle.max_offset().width),
+    };
+    // A wheel scroll moves the offset past the ends until the next layout
+    // clamps it, so clamp here too: else a fade flashes for a frame, even in
+    // a box that doesn't scroll.
+    let scrolled = (-offset).clamp(px(0.), max);
+    let left = max - scrolled;
+    let strength = |distance: Pixels| (distance / EDGE_FADE).clamp(0., 1.);
+    // Angles are clockwise from the top: each towards its edge.
+    let (start_angle, end_angle) = match axis {
+        Axis::Vertical => (0., 180.),
+        Axis::Horizontal => (270., 90.),
+    };
+    let fade = move |angle: f32, strength: f32| {
+        let fade = div().absolute().bg(linear_gradient(
+            angle,
+            linear_color_stop(color.opacity(0.), 0.),
+            linear_color_stop(color.opacity(strength), 1.),
+        ));
+        match axis {
+            Axis::Vertical => fade.left_0().right_0().h(EDGE_FADE),
+            Axis::Horizontal => fade.top_0().bottom_0().w(EDGE_FADE),
+        }
+    };
+    let start = (strength(scrolled) > 0.).then(|| {
+        let fade = fade(start_angle, strength(scrolled));
+        match axis {
+            Axis::Vertical => fade.top_0(),
+            Axis::Horizontal => fade.left_0(),
+        }
+    });
+    let end = (strength(left) > 0.).then(|| {
+        let fade = fade(end_angle, strength(left));
+        match axis {
+            Axis::Vertical => fade.bottom_0(),
+            Axis::Horizontal => fade.right_0(),
+        }
+    });
+    start.into_iter().chain(end).collect()
+}
+
+/// Rendering uses the last frame's layout, so if a scrolling box's offset or
+/// how far it scrolls differ in this frame's (it scrolled to a child after
+/// rendering, or its content changed size), renders again: for what follows
+/// them, as `edge_fades` do. Placed absolutely, anywhere in the box's view.
+pub fn rerender_on_scroll_change(handle: &ScrollHandle) -> impl IntoElement {
+    let (offset, max_offset) = (handle.offset(), handle.max_offset());
+    let handle = handle.clone();
+    canvas(
+        move |_, window, _| {
+            if handle.offset() != offset || handle.max_offset() != max_offset {
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
 }
 
 /// Splits the caller's style: what places the area in its parent goes on the
@@ -528,6 +571,18 @@ pub fn reveal_row(list: &ScrollHandle, row: Bounds<Pixels>) {
         list.offset().x,
         clamp_px(y, -list.max_offset().height, px(0.)),
     ));
+}
+
+/// As `reveal_row`, sideways: keeps `item` clear of the box's faded left and
+/// right edges. It may be one about to be added, past the end: the next
+/// layout stops it where the box stops scrolling, then with room for it.
+pub fn reveal_column(list: &ScrollHandle, item: Bounds<Pixels>) {
+    let view = list.bounds();
+    // The left wins for an item too wide to clear both.
+    let x = clamp_px(list.offset().x, -list.max_offset().width, px(0.))
+        .min(view.right() - EDGE_FADE - item.right())
+        .max(view.left() + EDGE_FADE - item.left());
+    list.set_offset(point(x.min(px(0.)), list.offset().y));
 }
 
 /// Where the list's row `from` lands once swapped with its neighbour `to`,

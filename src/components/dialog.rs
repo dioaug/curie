@@ -19,6 +19,7 @@ pub struct Dialog {
     width: Pixels,
     max_height: Pixels,
     height: Option<Pixels>,
+    dims_window: bool,
 }
 
 impl Dialog {
@@ -30,6 +31,7 @@ impl Dialog {
             width: px(480.),
             max_height: px(530.),
             height: None,
+            dims_window: true,
         }
     }
 
@@ -56,6 +58,12 @@ impl Dialog {
 
     pub fn max_height(mut self, max_height: Pixels) -> Self {
         self.max_height = max_height;
+        self
+    }
+
+    /// Leaves the window behind undimmed. It still can't be clicked.
+    pub fn undimmed(mut self) -> Self {
+        self.dims_window = false;
         self
     }
 
@@ -100,8 +108,8 @@ impl RenderOnce for Dialog {
             .bottom_0()
             .left_0()
             .right_0()
-            // Black at 40%, over the whole window.
-            .bg(rgba(0x00000066))
+            // Black at 50%, over the whole window.
+            .when(self.dims_window, |d| d.bg(rgba(0x00000080)))
             // Keeps the pointer from what's under it.
             .occlude()
             .when_some(self.on_dismiss, |d, on_dismiss| {

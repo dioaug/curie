@@ -190,17 +190,12 @@ impl TaskListView {
         self
     }
 
-    /// What the view is on: the window, or the dialog's raised panel.
-    fn background(&self) -> u32 {
-        if self.in_dialog { surface::RAISED1 } else { surface::BASE }
-    }
-
     /// How far the list's ends fade: less in a dialog, which is short.
     fn edge_fade(&self) -> Pixels {
         if self.in_dialog { EDGE_FADE * 0.65 } else { EDGE_FADE }
     }
 
-    /// A step lighter than `background`.
+    /// A step lighter than what the view is on.
     fn hover_background(&self) -> u32 {
         if self.in_dialog { surface::RAISED2 } else { surface::RAISED1 }
     }
@@ -792,7 +787,7 @@ impl Render for TaskListView {
                     .track_scroll(&self.list_scroll)
                     .scrollbar_visibility(ScrollbarVisibility::Scrolling)
                     .reveal_scrollbar(self.moved_at)
-                    .fade_edges(rgb(self.background()), self.edge_fade())
+                    .fade_edges(rgb(surface::BASE), self.edge_fade())
                     .flex_1()
                     .px(if in_dialog { DIALOG_PADDING } else { WIDE_PADDING })
                     .py_3()

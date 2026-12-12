@@ -401,6 +401,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let command_area = Dialog::new(self.command_palette.clone())
+            .undimmed()
             .on_dismiss(cx.listener(|this, _, window, cx| this.set_mode(None, window, cx)));
         let open_dialog = self.dialog.as_ref().map(|open| {
             div()

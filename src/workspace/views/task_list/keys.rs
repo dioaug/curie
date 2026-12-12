@@ -7,6 +7,7 @@ use crate::actions::{
     Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
     NextTab, PrevTab,
 };
+use crate::layout::view_tabs::ViewTab;
 use crate::mode::Mode;
 use crate::model::task::Filter;
 

@@ -21,13 +21,13 @@ use crate::components::checkbox::{CHECK_DURATION, checkbox};
 use crate::components::icon_button::IconButton;
 use crate::components::key_hint::key_hint;
 use crate::components::scroll_area::{ScrollArea, ScrollbarVisibility, scroll_y};
-use crate::components::tabs::Tabs;
 use crate::components::text_input::{Edited, Submit, TextInput};
 use crate::layout::main_content::{
     CONTENT_MAX_WIDTH, FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, in_column, main_content,
     main_content_footer, main_content_header, main_content_wrapper,
 };
 use crate::layout::mode_badge::mode_badge;
+use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::task::{Filter, Task, Tasks};
 use crate::theme::colors::{self, ACCENT, surface, text};
@@ -691,16 +691,16 @@ impl Render for TaskListView {
             });
 
         let mode_indicator = mode_badge(self.mode, self.workspace_mode);
-        let selected = Filter::ALL.iter().position(|&filter| filter == self.filter);
-        let mut filter_tabs = Tabs::new("filters", selected.unwrap_or(0));
-        for filter in Filter::ALL {
-            filter_tabs = filter_tabs.tab(filter_label(filter), self.tasks.count(filter));
-        }
         let view = cx.entity().downgrade();
-        let filter_tabs = filter_tabs.on_select(move |i, window, cx| {
-            view.update(cx, |this, cx| this.set_filter(Filter::ALL[i], window, cx))
-                .ok();
-        });
+        let filter_tabs = view_tabs(
+            "filters",
+            self.filter,
+            |filter| self.tasks.count(filter),
+            move |filter, window, cx| {
+                view.update(cx, |this, cx| this.set_filter(filter, window, cx))
+                    .ok();
+            },
+        );
 
         let footer = div()
             .px(FOOTER_PADDING - ROOT_PADDING)
@@ -788,11 +788,15 @@ fn just_completed(task: &Task) -> bool {
         .is_some_and(|at| at.elapsed() < CHECK_DURATION)
 }
 
-fn filter_label(filter: Filter) -> &'static str {
-    match filter {
-        Filter::All => "All",
-        Filter::InProgress => "In Progress",
-        Filter::Done => "Done",
+impl ViewTab for Filter {
+    const ALL: &'static [Self] = &[Filter::All, Filter::InProgress, Filter::Done];
+
+    fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::InProgress => "In Progress",
+            Filter::Done => "Done",
+        }
     }
 }
 

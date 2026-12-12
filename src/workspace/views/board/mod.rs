@@ -10,12 +10,12 @@ use gpui::{
 
 use crate::actions::{MoveDown, MoveToBottom, MoveToTop, MoveUp, NextTab, PrevTab};
 use crate::components::scroll_area::ScrollArea;
-use crate::components::tabs::Tabs;
 use crate::layout::main_content::{
     FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, main_content, main_content_footer,
     main_content_header, main_content_wrapper,
 };
 use crate::layout::mode_badge::mode_badge;
+use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::board::{Board, Card, Column};
 use crate::theme::colors::{ACCENT, surface, text};
@@ -50,8 +50,6 @@ enum BoardTab {
 }
 
 impl BoardTab {
-    const ALL: [BoardTab; 2] = [BoardTab::Cards, BoardTab::Columns];
-
     /// Its name in the key context, for bindings that work on one tab.
     fn context_name(self) -> &'static str {
         match self {
@@ -59,6 +57,11 @@ impl BoardTab {
             BoardTab::Columns => "columns",
         }
     }
+}
+
+impl ViewTab for BoardTab {
+    const ALL: &'static [Self] = &[BoardTab::Cards, BoardTab::Columns];
+    const CYCLIC_NAVIGATION: bool = true;
 
     fn label(self) -> &'static str {
         match self {
@@ -302,16 +305,20 @@ impl Render for BoardView {
             .map(|(c, column)| self.render_column(c, column, cx))
             .collect();
 
-        let selected = BoardTab::ALL.iter().position(|&tab| tab == self.tab);
-        let cards = self.board.columns.iter().map(|column| column.cards.len()).sum();
+        let card_count: usize = self.board.columns.iter().map(|column| column.cards.len()).sum();
+        let column_count = self.board.columns.len();
         let view = cx.entity().downgrade();
-        let tabs = Tabs::new("board-tabs", selected.unwrap_or(0))
-            .tab(BoardTab::Cards.label(), cards)
-            .tab(BoardTab::Columns.label(), self.board.columns.len())
-            .on_select(move |i, _, cx| {
-                view.update(cx, |this, cx| this.set_tab(BoardTab::ALL[i], cx))
-                    .ok();
-            });
+        let tabs = view_tabs(
+            "board-tabs",
+            self.tab,
+            |tab| match tab {
+                BoardTab::Cards => card_count,
+                BoardTab::Columns => column_count,
+            },
+            move |tab, _, cx| {
+                view.update(cx, |this, cx| this.set_tab(tab, cx)).ok();
+            },
+        );
 
         let mut context = KeyContext::default();
         context.add("Board");
@@ -353,8 +360,12 @@ impl Render for BoardView {
             .on_action(
                 cx.listener(|this, _: &MoveColumnRight, _, cx| this.move_column(true, cx)),
             )
-            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.set_tab(BoardTab::Columns, cx)))
-            .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.set_tab(BoardTab::Cards, cx)))
+            .on_action(
+                cx.listener(|this, _: &NextTab, _, cx| this.set_tab(this.tab.step(true), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &PrevTab, _, cx| this.set_tab(this.tab.step(false), cx)),
+            )
             .child(main_content_header(header, None))
             .child(main_content(
                 div()

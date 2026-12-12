@@ -6,6 +6,7 @@ pub const CHECK_ICON: &str = "check.svg";
 pub const ELLIPSIS_ICON: &str = "ellipsis-vertical.svg";
 /// Stands in where a real icon will go.
 pub const PLACEHOLDER_ICON: &str = "placeholder.svg";
+pub const REPEAT_ICON: &str = "repeat.svg";
 
 /// Serves the SVGs that `svg().path(...)` loads, embedded in the binary.
 pub struct Assets;
@@ -18,6 +19,7 @@ impl AssetSource for Assets {
                 "../assets/ellipsis-vertical.svg"
             ))),
             PLACEHOLDER_ICON => Some(Cow::Borrowed(include_bytes!("../assets/placeholder.svg"))),
+            REPEAT_ICON => Some(Cow::Borrowed(include_bytes!("../assets/repeat.svg"))),
             _ => None,
         })
     }
@@ -27,6 +29,7 @@ impl AssetSource for Assets {
             CHECK_ICON.into(),
             ELLIPSIS_ICON.into(),
             PLACEHOLDER_ICON.into(),
+            REPEAT_ICON.into(),
         ])
     }
 }

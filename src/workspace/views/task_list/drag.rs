@@ -1,9 +1,9 @@
 use std::time::Instant;
 
-use gpui::{Context, Pixels, Point, Window, div, prelude::*, px};
+use gpui::{Axis, Context, Pixels, Point, Window, div, prelude::*, px};
 
 use super::TaskListView;
-use crate::components::scroll_area::{clamp_px, scroll_list_at_edge, scroll_y};
+use crate::components::scroll_area::{clamp_px, scroll_at_edge, scroll_y};
 use crate::mode::Mode;
 
 /// The value gpui carries while a task row is dragged. Which task it is lives
@@ -229,7 +229,8 @@ impl TaskListView {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
-        if scroll_list_at_edge(&self.list_scroll, drag.pointer.y, &mut drag.scrolled_at) {
+        let (list, y) = (&self.list_scroll, drag.pointer.y);
+        if scroll_at_edge(list, y, Axis::Vertical, &mut drag.scrolled_at) {
             let pointer = drag.pointer;
             self.reorder_drag(pointer);
             window.request_animation_frame();

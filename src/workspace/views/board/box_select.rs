@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use gpui::{Bounds, Context, MouseButton, MouseMoveEvent, Pixels, Point, Window, point, px};
+use gpui::{Axis, Bounds, Context, MouseButton, MouseMoveEvent, Pixels, Point, Window, point, px};
 
 use super::{BoardTab, BoardView};
 use crate::components::box_select::{box_between, past_threshold, touch};
-use crate::components::scroll_area::{clamp_px, scroll_list_at_edge, scroll_y};
+use crate::components::scroll_area::{clamp_px, scroll_at_edge, scroll_y};
 use crate::mode::Mode;
 use crate::model::board::{CardRun, runs_of};
 
@@ -30,7 +30,7 @@ pub(super) struct BoxSelect {
 enum BoxArea {
     /// Outside the columns, or anywhere on the Columns tab: the columns it
     /// covers there; on the Cards tab, the cards it covers that are in view,
-    /// in any column.
+    /// in any column. The board scrolls as the box reaches its sides.
     Board,
     /// In this column's cards, off any card: only its cards, which scroll as
     /// the box reaches their top or bottom.
@@ -257,17 +257,20 @@ impl BoardView {
         self.update_box_select(event.position, window, cx);
     }
 
-    /// Scrolls a column's cards while a box drawn in them is held at their
-    /// top or bottom, growing the selection as cards scroll in.
+    /// Scrolls the board while a box drawn on it is held at its left or
+    /// right, or a column's cards while one drawn in them is held at their
+    /// top or bottom, growing the selection as more scroll in.
     pub(super) fn scroll_for_box_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(select) = self.box_select.as_mut().filter(|select| select.active) else {
             return;
         };
-        let BoxArea::Cards(column) = select.area else {
-            return;
+        let (scroll, at, axis) = match select.area {
+            BoxArea::Board => (&self.board_scroll, select.current.x, Axis::Horizontal),
+            BoxArea::Cards(column) => {
+                (&self.column_scrolls[column], select.current.y, Axis::Vertical)
+            }
         };
-        let scroll = &self.column_scrolls[column];
-        if scroll_list_at_edge(scroll, select.current.y, &mut select.scrolled_at) {
+        if scroll_at_edge(scroll, at, axis, &mut select.scrolled_at) {
             // Not while rendering: it can change the mode. With the pointer
             // as it is then: mouse moves may have come in since.
             cx.on_next_frame(window, |this, window, cx| {

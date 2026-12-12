@@ -552,8 +552,8 @@ fn split_style(mut style: StyleRefinement) -> (StyleRefinement, StyleRefinement)
     (outer, style)
 }
 
-/// How close to the list's top or bottom a dragged task or selection box
-/// starts scrolling it.
+/// How close to the list's ends a dragged task or selection box starts
+/// scrolling it.
 const DRAG_SCROLL_EDGE: Pixels = px(40.);
 /// The fastest the list scrolls for them, in pixels a second: reached
 /// `DRAG_SCROLL_EDGE` past the list's edge.
@@ -630,30 +630,44 @@ pub fn swapped_row(list: &ScrollHandle, from: usize, to: usize) -> Option<Bounds
     Some(Bounds::new(point(row.origin.x, top), row.size))
 }
 
-/// For a drag held at `y`: if it's near or past the list's top or bottom,
-/// scrolls the list that way, faster the further out it is. Called every
-/// frame; `scrolled_at` keeps the time between calls. Returns whether it
-/// scrolled (or just started), so whether to call again next frame.
-pub fn scroll_list_at_edge(
+/// For a drag held at `at` along `axis`: if it's near or past the list's
+/// start or end (its top or bottom, or its left or right), scrolls the list
+/// that way, faster the further out it is. Called every frame; `scrolled_at`
+/// keeps the time between calls. Returns whether it scrolled (or just
+/// started), so whether to call again next frame.
+pub fn scroll_at_edge(
     list: &ScrollHandle,
-    y: Pixels,
+    at: Pixels,
+    axis: Axis,
     scrolled_at: &mut Option<Instant>,
 ) -> bool {
     let bounds = list.bounds();
-    let (direction, depth) = if y < bounds.top() + DRAG_SCROLL_EDGE {
-        (1., bounds.top() + DRAG_SCROLL_EDGE - y)
-    } else if y > bounds.bottom() - DRAG_SCROLL_EDGE {
-        (-1., y - (bounds.bottom() - DRAG_SCROLL_EDGE))
+    let (offset, max, start, end) = match axis {
+        Axis::Vertical => (
+            list.offset().y,
+            list.max_offset().height,
+            bounds.top(),
+            bounds.bottom(),
+        ),
+        Axis::Horizontal => (
+            list.offset().x,
+            list.max_offset().width,
+            bounds.left(),
+            bounds.right(),
+        ),
+    };
+    let (direction, depth) = if at < start + DRAG_SCROLL_EDGE {
+        (1., start + DRAG_SCROLL_EDGE - at)
+    } else if at > end - DRAG_SCROLL_EDGE {
+        (-1., at - (end - DRAG_SCROLL_EDGE))
     } else {
         *scrolled_at = None;
         return false;
     };
-    let offset = list.offset();
-    let max = list.max_offset().height;
     let at_end = if direction > 0. {
-        offset.y >= px(0.)
+        offset >= px(0.)
     } else {
-        offset.y <= -max
+        offset <= -max
     };
     if at_end {
         *scrolled_at = None;
@@ -665,8 +679,12 @@ pub fn scroll_list_at_edge(
     // starts the clock.
     let elapsed = scrolled_at.map_or(0., |at| (now - at).as_secs_f32().min(0.05));
     let speed = DRAG_SCROLL_SPEED * (depth / (DRAG_SCROLL_EDGE * 2.)).min(1.);
-    let target = clamp_px(offset.y + px(direction * speed * elapsed), -max, px(0.));
+    let target = clamp_px(offset + px(direction * speed * elapsed), -max, px(0.));
     *scrolled_at = Some(now);
-    list.set_offset(point(offset.x, target));
+    let offset = list.offset();
+    list.set_offset(match axis {
+        Axis::Vertical => point(offset.x, target),
+        Axis::Horizontal => point(target, offset.y),
+    });
     true
 }

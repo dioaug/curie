@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use gpui::{Bounds, Context, MouseButton, MouseMoveEvent, Pixels, Point, Window, point};
+use gpui::{Axis, Bounds, Context, MouseButton, MouseMoveEvent, Pixels, Point, Window, point};
 
 use super::TaskListView;
 use crate::components::box_select::{box_between, past_threshold, touch};
-use crate::components::scroll_area::{clamp_px, scroll_list_at_edge, scroll_y};
+use crate::components::scroll_area::{clamp_px, scroll_at_edge, scroll_y};
 use crate::mode::Mode;
 
 /// A selection box being drawn with the mouse.
@@ -146,7 +146,8 @@ impl TaskListView {
         let Some(select) = self.box_select.as_mut().filter(|select| select.active) else {
             return;
         };
-        if scroll_list_at_edge(&self.list_scroll, select.current.y, &mut select.scrolled_at) {
+        let (list, y) = (&self.list_scroll, select.current.y);
+        if scroll_at_edge(list, y, Axis::Vertical, &mut select.scrolled_at) {
             // Not while rendering: it can change the mode. With the pointer
             // as it is then: mouse moves may have come in since.
             cx.on_next_frame(window, |this, window, cx| {

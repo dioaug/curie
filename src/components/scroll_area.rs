@@ -35,6 +35,11 @@ const MIN_THUMB_HEIGHT: Pixels = px(24.);
 const THUMB: u32 = 0xffffff40;
 const THUMB_ACTIVE: u32 = 0xffffff73;
 
+/// How far a box's content can overflow it from layout's rounding alone:
+/// taffy rounds each child's position and size on its own, so fractional
+/// heights (text's line heights) can leave the last one a pixel past the end.
+const ROUNDING_OVERFLOW: Pixels = px(1.);
+
 /// How far the edges fade, with `fade_edges`.
 pub const EDGE_FADE: Pixels = px(120.);
 
@@ -191,7 +196,7 @@ impl Thumb {
     fn lengths(handle: &ScrollHandle) -> Option<(Pixels, Pixels, Pixels)> {
         let viewport = handle.bounds().size.height;
         let max = handle.max_offset().height;
-        if max <= px(0.) || viewport <= px(0.) {
+        if !overflows(handle) || viewport <= px(0.) {
             return None;
         }
         let track = viewport - INSET * 2.;
@@ -295,7 +300,7 @@ impl RenderOnce for ScrollArea {
             .min_h(px(0.))
             .when_some(
                 self.scrollbar_padding
-                    .filter(|_| handle.max_offset().height > px(0.)),
+                    .filter(|_| overflows(&handle)),
                 |d, padding| d.pr(padding),
             )
             // Before gpui's own scrolling, so it hears attempts past either end.
@@ -440,6 +445,12 @@ impl RenderOnce for ScrollArea {
             .children(scrollbar)
             .child(check)
     }
+}
+
+/// Whether the content is longer than the box: not by just `ROUNDING_OVERFLOW`,
+/// which would show a scrollbar, and its padding, for nothing to scroll to.
+fn overflows(handle: &ScrollHandle) -> bool {
+    handle.max_offset().height > ROUNDING_OVERFLOW
 }
 
 /// Over a scrolling box's two ends, gradients from transparent to `color`,

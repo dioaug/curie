@@ -18,7 +18,7 @@ use crate::workspace::command_palette::{
 };
 use crate::workspace::views::board::{
     MoveCardDown, MoveCardLeft, MoveCardRight, MoveCardUp, MoveColumnLeft, MoveColumnRight,
-    NextColumn, OpenCard, PrevColumn,
+    NextCardField, NextColumn, OpenCard, PrevCardField, PrevColumn,
 };
 use crate::workspace::views::task_list::{
     Delete, MoveTaskDown, MoveTaskUp, ToggleDone, ToggleVisual,
@@ -37,10 +37,12 @@ fn bindings() -> Vec<KeyBinding> {
     const PALETTE_FIELD: &str = "CommandPalette > TextInput";
     // The palette itself has the keys only with a selection across fields.
     const PALETTE: &str = "CommandPalette && !TextInput";
-    const BOARD: &str = "Board";
+    // While a card is edited, keys are typed into its fields.
+    const BOARD: &str = "Board && !TextInput";
     // The keys for the cards, which the Columns tab hides.
-    const BOARD_CARDS: &str = "Board && tab == cards";
-    const BOARD_COLUMNS: &str = "Board && tab == columns";
+    const BOARD_CARDS: &str = "Board && tab == cards && !TextInput";
+    const BOARD_COLUMNS: &str = "Board && tab == columns && !TextInput";
+    const BOARD_EDIT: &str = "Board && mode == edit";
 
     vec![
         // A dialog keeps the keys till it's closed.
@@ -158,6 +160,12 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-j", MoveColumnRight, Some(BOARD_COLUMNS)),
         KeyBinding::new("tab", NextTab, Some(BOARD)),
         KeyBinding::new("shift-tab", PrevTab, Some(BOARD)),
+        KeyBinding::new("i", Edit, Some(BOARD_CARDS)),
+        KeyBinding::new("a", Edit, Some(BOARD_CARDS)),
+        KeyBinding::new("shift-i", EditAtStart, Some(BOARD_CARDS)),
+        KeyBinding::new("escape", Cancel, Some(BOARD_EDIT)),
+        KeyBinding::new("tab", NextCardField, Some(BOARD_EDIT)),
+        KeyBinding::new("shift-tab", PrevCardField, Some(BOARD_EDIT)),
         KeyBinding::new(
             "ctrl-shift-j",
             MoveTaskDown,
@@ -204,8 +212,10 @@ mod tests {
     const TITLE: &[&str] = &["Workspace mode=edit", "TextInput"];
     /// A new sidebar item's title being typed.
     const NEW_TITLE: &[&str] = &["Workspace mode=new", "TextInput"];
-    const BOARD: &[&str] = &["Workspace", "Board tab=cards"];
-    const BOARD_COLUMNS: &[&str] = &["Workspace", "Board tab=columns"];
+    const BOARD: &[&str] = &["Workspace", "Board tab=cards mode=normal"];
+    const BOARD_COLUMNS: &[&str] = &["Workspace", "Board tab=columns mode=normal"];
+    /// A card's field being edited.
+    const BOARD_EDIT: &[&str] = &["Workspace", "Board tab=cards mode=edit", "TextInput"];
 
     #[test]
     fn colon_opens_command_mode_unless_typing() {
@@ -281,6 +291,21 @@ mod tests {
         assert!(runs("shift-tab", BOARD_COLUMNS, &PrevTab));
         for key in ["j", "k", "down", "up", "ctrl-j", "ctrl-k", "g", "shift-g", "space"] {
             assert!(action_for(key, BOARD_COLUMNS).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn i_edits_a_card_and_tab_goes_round_its_fields() {
+        assert!(runs("i", BOARD, &Edit));
+        assert!(runs("a", BOARD, &Edit));
+        assert!(runs("shift-i", BOARD, &EditAtStart));
+        assert!(action_for("i", BOARD_COLUMNS).is_none());
+        assert!(runs("tab", BOARD_EDIT, &NextCardField));
+        assert!(runs("shift-tab", BOARD_EDIT, &PrevCardField));
+        assert!(runs("escape", BOARD_EDIT, &Cancel));
+        assert!(runs("ctrl-s", BOARD_EDIT, &ToggleSwitchMode));
+        for key in ["i", "a", "shift-i", "j", "h", "space", "ctrl-shift-j", "ctrl-shift-l"] {
+            assert!(action_for(key, BOARD_EDIT).is_none(), "{key}");
         }
     }
 

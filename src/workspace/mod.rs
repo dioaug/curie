@@ -74,7 +74,7 @@ impl Workspace {
         let command_focus = command_palette.focus_handle(cx);
         let title_editor = cx.new(|cx| TextInput::new("Title", cx).plain());
         let title_focus = title_editor.focus_handle(cx);
-        let board = cx.new(|cx| BoardView::new(sample_board(), cx));
+        let board = cx.new(|cx| BoardView::new(sample_board(), window, cx));
         let entries = vec![
             Entry {
                 id: 0,

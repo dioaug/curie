@@ -2,14 +2,17 @@ mod card;
 pub mod card_dialog;
 
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement,
-    IntoElement, KeyContext, ParentElement, Pixels, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, actions, div, prelude::FluentBuilder, px, rgb,
-    rgba, transparent_black,
+    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, InteractiveElement, IntoElement, KeyContext, ParentElement, Pixels, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions,
+    div, prelude::FluentBuilder, px, rgb, rgba, transparent_black,
 };
 
-use crate::actions::{MoveDown, MoveToBottom, MoveToTop, MoveUp, NextTab, PrevTab};
+use crate::actions::{
+    Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NextTab, PrevTab,
+};
 use crate::components::scroll_area::ScrollArea;
+use crate::components::text_input::{Submit, TextInput};
 use crate::layout::main_content::{
     FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, main_content, main_content_footer,
     main_content_header, main_content_wrapper,
@@ -19,7 +22,7 @@ use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::board::{Board, Card, Column};
 use crate::theme::colors::{ACCENT, surface, text};
-use card::card;
+use card::{CardEditors, card};
 
 actions!(
     board,
@@ -37,6 +40,10 @@ actions!(
         /// The cursor's column past its neighbour, on the Columns tab.
         MoveColumnLeft,
         MoveColumnRight,
+        /// In Edit mode, the card's next field, or the previous; round and
+        /// round.
+        NextCardField,
+        PrevCardField,
     ]
 );
 
@@ -71,6 +78,24 @@ impl ViewTab for BoardTab {
     }
 }
 
+/// What Edit mode's text inputs edit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CardField {
+    Title,
+    Description,
+}
+
+impl CardField {
+    const ALL: [CardField; 2] = [CardField::Title, CardField::Description];
+
+    /// The next one, or the previous; past an end, the other end.
+    fn step(self, forward: bool) -> Self {
+        let n = Self::ALL.len();
+        let i = Self::ALL.iter().position(|&field| field == self).unwrap_or(0);
+        Self::ALL[if forward { (i + 1) % n } else { (i + n - 1) % n }]
+    }
+}
+
 /// Asks the workspace to show a card in a dialog.
 pub struct ShowCard {
     pub column: usize,
@@ -91,25 +116,54 @@ pub struct BoardView {
     column: usize,
     card: usize,
     tab: BoardTab,
+    /// Normal, or Edit while the cursor's card is edited.
+    mode: Mode,
+    title_input: Entity<TextInput>,
+    description_input: Entity<TextInput>,
     /// Sideways, through the columns.
     board_scroll: ScrollHandle,
     /// Each column's, down through its cards.
     column_scrolls: Vec<ScrollHandle>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl BoardView {
-    pub fn new(board: Board, cx: &mut Context<Self>) -> Self {
+    pub fn new(board: Board, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let column_scrolls = board.columns.iter().map(|_| ScrollHandle::new()).collect();
+        let focus_handle = cx.focus_handle();
+        let title_input = cx.new(|cx| TextInput::new("Title", cx).plain().wrap());
+        let description_input = cx.new(|cx| TextInput::new("Description", cx).plain().wrap());
+        let _subscriptions = vec![
+            // Enter in either saves and goes back to Normal.
+            cx.subscribe_in(&title_input, window, |this, _, _: &Submit, window, cx| {
+                this.enter_mode(Mode::Normal, window, cx)
+            }),
+            cx.subscribe_in(&description_input, window, |this, _, _: &Submit, window, cx| {
+                this.enter_mode(Mode::Normal, window, cx)
+            }),
+            // Clicking outside the inputs leaves Edit mode, keeping the edit,
+            // as does anything that takes the keys away, as in the task list.
+            cx.on_focus(&focus_handle, window, |this, _, cx| this.stop_editing(cx)),
+            cx.on_focus_out(&focus_handle, window, |this, _, window, cx| {
+                if window.is_window_active() {
+                    this.stop_editing(cx);
+                }
+            }),
+        ];
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             title: SharedString::default(),
             workspace_mode: None,
             board,
             column: 0,
             card: 0,
             tab: BoardTab::Cards,
+            mode: Mode::Normal,
+            title_input,
+            description_input,
             board_scroll: ScrollHandle::new(),
             column_scrolls,
+            _subscriptions,
         }
     }
 
@@ -169,12 +223,88 @@ impl BoardView {
         }
     }
 
+    /// Edit mode edits the cursor's card, on the Cards tab.
+    fn enter_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        // Leaving Edit mode, by any route, keeps the edit (like Vim).
+        if mode != Mode::Edit {
+            self.save_edit(cx);
+        }
+        if mode == Mode::Edit {
+            let Some(card) = self.card(self.column, self.card) else {
+                return;
+            };
+            if self.tab != BoardTab::Cards {
+                return;
+            }
+            let (title, description) = (card.title.clone(), card.description.clone());
+            self.title_input
+                .update(cx, |input, cx| input.set_text(title, cx));
+            self.description_input
+                .update(cx, |input, cx| input.set_text(description.unwrap_or_default(), cx));
+            window.focus(&self.title_input.focus_handle(cx));
+        } else {
+            window.focus(&self.focus_handle);
+        }
+        self.mode = mode;
+        cx.notify();
+    }
+
+    fn stop_editing(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Edit {
+            self.save_edit(cx);
+            self.mode = Mode::Normal;
+            cx.notify();
+        }
+    }
+
+    /// Emptying the title keeps the old one, as a task's text; emptying the
+    /// description removes it.
+    fn save_edit(&mut self, cx: &App) {
+        if self.mode != Mode::Edit {
+            return;
+        }
+        let title = self.title_input.read(cx).text().trim().to_owned();
+        let description = self.description_input.read(cx).text().trim().to_owned();
+        let (column, card) = (self.column, self.card);
+        let Some(card) = self
+            .board
+            .columns
+            .get_mut(column)
+            .and_then(|column| column.cards.get_mut(card))
+        else {
+            return;
+        };
+        if !title.is_empty() {
+            card.title = title;
+        }
+        card.description = (!description.is_empty()).then_some(description);
+    }
+
+    fn step_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let current = if self.description_input.focus_handle(cx).is_focused(window) {
+            CardField::Description
+        } else {
+            CardField::Title
+        };
+        let input = match current.step(forward) {
+            CardField::Title => &self.title_input,
+            CardField::Description => &self.description_input,
+        };
+        window.focus(&input.focus_handle(cx));
+    }
+
     fn set_tab(&mut self, tab: BoardTab, cx: &mut Context<Self>) {
         self.tab = tab;
         cx.notify();
     }
 
-    fn render_column(&self, c: usize, column: &Column, cx: &mut Context<Self>) -> AnyElement {
+    fn render_column(
+        &self,
+        c: usize,
+        column: &Column,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Muted while the command palette or the sidebar has the keys, as
         // the task list's cursor is.
         let cursor_color = if self.workspace_mode.is_some() {
@@ -210,20 +340,33 @@ impl BoardView {
                     .child(column.cards.len().to_string()),
             );
         let cards = column.cards.iter().enumerate().map(|(i, item)| {
-            card(item)
+            let at_card = on_cards && at_cursor && i == self.card;
+            let editing = at_card && self.mode == Mode::Edit;
+            let editors = editing.then(|| CardEditors {
+                title: &self.title_input,
+                description: &self.description_input,
+                description_focused: self.description_input.focus_handle(cx).is_focused(window),
+            });
+            card(item, editors)
                 .id(("card", i))
-                .border_color(if on_cards && at_cursor && i == self.card {
+                .border_color(if editing {
+                    // The fields' box has the accent instead.
+                    rgb(surface::BORDER_MUTED)
+                } else if at_card {
                     cursor_color
                 } else {
                     transparent_black().into()
                 })
-                .cursor_pointer()
-                // White at 8%, from 6%.
-                .hover(|style| style.bg(rgba(0xffffff14)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.move_cursor(c, i, cx);
-                    this.open_card(cx);
-                }))
+                // Clicks on the card being edited are for its inputs.
+                .when(!editing, |d| {
+                    d.cursor_pointer()
+                        // White at 8%, from 6%.
+                        .hover(|style| style.bg(rgba(0xffffff14)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.move_cursor(c, i, cx);
+                            this.open_card(cx);
+                        }))
+                })
         });
         // Where a card would go, so the cursor has somewhere to be.
         let empty = column.cards.is_empty().then(|| {
@@ -290,7 +433,7 @@ impl Focusable for BoardView {
 }
 
 impl Render for BoardView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The bands already have `ROOT_PADDING` at their sides.
         let header = div()
             .px(WIDE_PADDING - ROOT_PADDING)
@@ -302,7 +445,7 @@ impl Render for BoardView {
             .columns
             .iter()
             .enumerate()
-            .map(|(c, column)| self.render_column(c, column, cx))
+            .map(|(c, column)| self.render_column(c, column, window, cx))
             .collect();
 
         let card_count: usize = self.board.columns.iter().map(|column| column.cards.len()).sum();
@@ -323,6 +466,7 @@ impl Render for BoardView {
         let mut context = KeyContext::default();
         context.add("Board");
         context.set("tab", self.tab.context_name());
+        context.set("mode", self.mode.context_name());
 
         main_content_wrapper()
             .key_context(context)
@@ -354,6 +498,24 @@ impl Render for BoardView {
                 cx.listener(|this, _: &MoveCardRight, _, cx| this.move_card_across(true, cx)),
             )
             .on_action(cx.listener(|this, _: &OpenCard, _, cx| this.open_card(cx)))
+            .on_action(cx.listener(|this, _: &Edit, window, cx| {
+                this.enter_mode(Mode::Edit, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &EditAtStart, window, cx| {
+                this.enter_mode(Mode::Edit, window, cx);
+                if this.mode == Mode::Edit {
+                    this.title_input.update(cx, |input, cx| input.move_to(0, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                this.enter_mode(Mode::Normal, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextCardField, window, cx| {
+                this.step_field(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &PrevCardField, window, cx| {
+                this.step_field(false, window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &MoveColumnLeft, _, cx| this.move_column(false, cx)),
             )
@@ -393,9 +555,22 @@ impl Render for BoardView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(mode_badge(Mode::Normal, self.workspace_mode))
+                    .child(mode_badge(self.mode, self.workspace_mode))
                     .child(tabs),
                 None,
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn card_fields_go_round() {
+        assert!(CardField::Title.step(true) == CardField::Description);
+        assert!(CardField::Description.step(true) == CardField::Title);
+        assert!(CardField::Title.step(false) == CardField::Description);
+        assert!(CardField::Description.step(false) == CardField::Title);
     }
 }

@@ -1,14 +1,51 @@
 use gpui::{
-    Div, FontWeight, ParentElement, Styled, div, prelude::FluentBuilder, relative, rgb, rgba,
-    transparent_black,
+    Div, Entity, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Styled, div,
+    prelude::FluentBuilder, px, relative, rgb, rgba, transparent_black,
 };
 
+use crate::components::text_input::TextInput;
 use crate::model::board::{Card, Priority};
-use crate::theme::colors::{ACCENT, priority, text};
+use crate::theme::colors::{ACCENT, priority, surface, text};
+
+/// Around each field's text, inside the box's border.
+const FIELD_PADDING_X: Pixels = px(8.);
+const TITLE_PADDING_Y: Pixels = px(1.);
+const DESCRIPTION_PADDING_Y: Pixels = px(2.);
+/// As `border_2`.
+const FIELD_BORDER: Pixels = px(2.);
+
+/// The text inputs that take the place of a card's title and description
+/// while it's edited.
+pub struct CardEditors<'a> {
+    pub title: &'a Entity<TextInput>,
+    pub description: &'a Entity<TextInput>,
+    /// Otherwise the title's has the keys.
+    pub description_focused: bool,
+}
 
 /// A card on the board: its priority, title, description and progress. The
-/// caller sets its border's color, for the cursor.
-pub fn card(card: &Card) -> Div {
+/// caller sets its border's color, for the cursor. With `editors`, they stand
+/// in for the title and description, in the same text style, each in a box
+/// like the task editor's row; the description's is there even when it has
+/// none, to add one.
+pub fn card(card: &Card, editors: Option<CardEditors>) -> Div {
+    let focus = editors.as_ref().map(|editors| {
+        if editors.description_focused {
+            Focus::Description
+        } else {
+            Focus::Title
+        }
+    });
+    let (title, description_text) = match editors {
+        Some(editors) => (
+            editors.title.clone().into_any_element(),
+            Some(editors.description.clone().into_any_element()),
+        ),
+        None => (
+            card.title.clone().into_any_element(),
+            card.description.clone().map(IntoElement::into_any_element),
+        ),
+    };
     div()
         .p_5()
         .rounded_lg()
@@ -24,23 +61,88 @@ pub fn card(card: &Card) -> Div {
         .when_some(card.priority, |d, level| {
             d.child(div().flex().child(priority_badge(level)))
         })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(text::STRONG))
-                        .child(card.title.clone()),
-                )
-                .children(card.description.clone().map(description)),
-        )
+        .child(fields(title, description_text, focus))
         .child(progress(card.progress()))
 }
 
-pub fn description(content: String) -> Div {
+/// Which field being edited has the keys.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    Title,
+    Description,
+}
+
+/// The title and description, each in a box glued to the other's: the
+/// focused one's border in the accent, the other's in the usual color. The
+/// edge between them is the focused one's, so it's in the accent too. Without
+/// `focus` the boxes are there unseen, so editing shifts nothing; they're
+/// pulled out by their padding and border, so the text lines up with the
+/// card's other parts and the boxes don't push them away.
+fn fields(
+    title: impl IntoElement,
+    description_text: Option<impl IntoElement>,
+    focus: Option<Focus>,
+) -> Div {
+    let editing = focus.is_some();
+    let has_description = description_text.is_some();
+    let border = |field: Focus| -> Hsla {
+        match focus {
+            Some(focused) if focused == field => rgb(ACCENT).into(),
+            Some(_) => rgb(surface::BORDER).into(),
+            None => transparent_black(),
+        }
+    };
+    let field = |padding_y: Pixels, which: Focus| {
+        div()
+            .mx(-(FIELD_PADDING_X + FIELD_BORDER))
+            .px(FIELD_PADDING_X)
+            .py(padding_y)
+            .border_2()
+            .border_color(border(which))
+            .when(editing, |d| d.bg(rgb(surface::SUNKEN)))
+    };
+    let bottom_padding = if has_description {
+        DESCRIPTION_PADDING_Y
+    } else {
+        TITLE_PADDING_Y
+    };
+    div()
+        .flex()
+        .flex_col()
+        .mt(-(TITLE_PADDING_Y + FIELD_BORDER))
+        .mb(-(bottom_padding + FIELD_BORDER))
+        .child(
+            field(TITLE_PADDING_Y, Focus::Title)
+                .map(|d| {
+                    if has_description {
+                        d.border_b_0().rounded_t_lg()
+                    } else {
+                        d.rounded_lg()
+                    }
+                })
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(text::STRONG))
+                .child(title),
+        )
+        .children(description_text.map(|text| {
+            div()
+                // The edge between the boxes, as wide as both.
+                .child(
+                    div()
+                        .mx(-(FIELD_PADDING_X + FIELD_BORDER))
+                        .h(FIELD_BORDER)
+                        .when(editing, |d| d.bg(rgb(ACCENT))),
+                )
+                .child(
+                    field(DESCRIPTION_PADDING_Y, Focus::Description)
+                        .border_t_0()
+                        .rounded_b_lg()
+                        .child(description(text)),
+                )
+        }))
+}
+
+pub fn description(content: impl IntoElement) -> Div {
     div()
         .text_sm()
         .text_color(rgb(text::SECONDARY))

@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, BorderStyle, Bounds, ClickEvent, Context, DispatchPhase, Entity, MouseButton,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, deferred, prelude::*, px, quad,
-    rgba,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, deferred, point, prelude::*, px,
+    quad, rgba,
 };
 
 use crate::theme::colors::selection;
@@ -47,13 +47,23 @@ pub fn touch(a: &Bounds<Pixels>, b: &Bounds<Pixels>) -> bool {
 /// The selection box, on top, at exactly `bounds`. Not an element placed
 /// there: its position and size would be rounded apart, so the corner it was
 /// started from would shake as the pointer moves the other.
+///
+/// Drawn along a line, it's at least its two borders wide, so it still
+/// shows: with no size, nothing would be painted, border and all.
 pub fn selection_box(bounds: Bounds<Pixels>) -> impl IntoElement {
+    let border = px(1.);
+    let grow = |length: Pixels| (border * 2. - length).max(px(0.));
+    let (wider, taller) = (grow(bounds.size.width), grow(bounds.size.height));
+    let bounds = Bounds::from_corners(
+        point(bounds.left() - wider / 2., bounds.top() - taller / 2.),
+        point(bounds.right() + wider / 2., bounds.bottom() + taller / 2.),
+    );
     let paint = move |_, _, window: &mut Window, _: &mut App| {
         window.paint_quad(quad(
             bounds,
             px(2.),
             rgba(selection::BOX),
-            px(1.),
+            border,
             rgba(selection::BOX_BORDER),
             BorderStyle::Solid,
         ));

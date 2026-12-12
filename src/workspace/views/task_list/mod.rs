@@ -31,7 +31,7 @@ use crate::mode::{Mode, WorkspaceMode};
 use crate::model::task::{Filter, Task, Tasks};
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{self, ACCENT, surface, text};
-use box_select::{BoxSelect, box_select_listeners};
+use box_select::{BoxSelect, box_select_listeners, selection_box};
 use drag::{Drag, DraggedTask, NoDragPreview};
 use task_item::{drag_preview, group_drag_preview, new_task_item, task_item, task_text};
 
@@ -404,19 +404,7 @@ impl Render for TaskListView {
             .box_select
             .as_ref()
             .filter(|select| select.active)
-            .map(|select| {
-                let bounds = self.box_select_bounds(select, true);
-                at_window_point(
-                    bounds.origin,
-                    div()
-                        .w(bounds.size.width)
-                        .h(bounds.size.height)
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(rgba(colors::selection::BOX_BORDER))
-                        .bg(rgba(colors::selection::BOX)),
-                )
-            });
+            .map(|select| selection_box(self.box_select_bounds(select, true)));
 
         let drag_preview = self.drag.as_ref().map(|drag| {
             let mut top = drag.pointer.y - drag.grab_offset.y;

@@ -1,13 +1,14 @@
 use std::time::Instant;
 
 use gpui::{
-    Bounds, Context, DispatchPhase, Entity, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Window, canvas, point, prelude::*,
+    App, BorderStyle, Bounds, Context, DispatchPhase, Entity, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Window, canvas, deferred, point, prelude::*, px, quad, rgba,
 };
 
 use super::TaskListView;
 use crate::components::scroll_area::{clamp_px, scroll_list_at_edge, scroll_y};
 use crate::mode::Mode;
+use crate::theme::colors::selection;
 
 /// A selection box being drawn with the mouse.
 pub(super) struct BoxSelect {
@@ -60,6 +61,23 @@ pub(super) fn box_select_listeners(app: Entity<TaskListView>) -> impl IntoElemen
     )
     .absolute()
     .size_0()
+}
+
+/// The selection box, on top, at exactly `bounds`. Not an element placed
+/// there: its position and size would be rounded apart, so the corner it was
+/// started from would shake as the pointer moves the other.
+pub(super) fn selection_box(bounds: Bounds<Pixels>) -> impl IntoElement {
+    let paint = move |_, _, window: &mut Window, _: &mut App| {
+        window.paint_quad(quad(
+            bounds,
+            px(2.),
+            rgba(selection::BOX),
+            px(1.),
+            rgba(selection::BOX_BORDER),
+            BorderStyle::Solid,
+        ));
+    };
+    deferred(canvas(|_, _, _| (), paint).absolute().size_0())
 }
 
 impl TaskListView {

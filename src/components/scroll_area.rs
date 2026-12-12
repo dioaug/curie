@@ -573,16 +573,30 @@ pub fn reveal_row(list: &ScrollHandle, row: Bounds<Pixels>) {
     ));
 }
 
-/// As `reveal_row`, sideways: keeps `item` clear of the box's faded left and
-/// right edges. It may be one about to be added, past the end: the next
-/// layout stops it where the box stops scrolling, then with room for it.
-pub fn reveal_column(list: &ScrollHandle, item: Bounds<Pixels>) {
+/// As `reveal_row`, along either axis: keeps `item` `EDGE_FADE` clear of the
+/// box's ends, faded or not, so there's room to see what comes next. It may
+/// be one about to be added, past the end: the next layout stops it where
+/// the box stops scrolling, then with room for it.
+pub fn reveal_item(list: &ScrollHandle, item: Bounds<Pixels>, axis: Axis) {
     let view = list.bounds();
-    // The left wins for an item too wide to clear both.
-    let x = clamp_px(list.offset().x, -list.max_offset().width, px(0.))
-        .min(view.right() - EDGE_FADE - item.right())
-        .max(view.left() + EDGE_FADE - item.left());
-    list.set_offset(point(x.min(px(0.)), list.offset().y));
+    let (offset, max) = (list.offset(), list.max_offset());
+    let (offset_along, max_along) = match axis {
+        Axis::Vertical => (offset.y, max.height),
+        Axis::Horizontal => (offset.x, max.width),
+    };
+    let ((view_start, view_end), (start, end)) = match axis {
+        Axis::Vertical => ((view.top(), view.bottom()), (item.top(), item.bottom())),
+        Axis::Horizontal => ((view.left(), view.right()), (item.left(), item.right())),
+    };
+    // The start wins for an item too big to clear both.
+    let along = clamp_px(offset_along, -max_along, px(0.))
+        .min(view_end - EDGE_FADE - end)
+        .max(view_start + EDGE_FADE - start)
+        .min(px(0.));
+    list.set_offset(match axis {
+        Axis::Vertical => point(offset.x, along),
+        Axis::Horizontal => point(along, offset.y),
+    });
 }
 
 /// Where the list's row `from` lands once swapped with its neighbour `to`,

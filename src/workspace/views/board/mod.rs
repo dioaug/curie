@@ -16,7 +16,7 @@ use crate::actions::{
     NewBelow, NextTab, PrevTab, ToggleVisual,
 };
 use crate::components::scroll_area::{
-    ScrollArea, edge_fades, rerender_on_scroll_change, reveal_column,
+    ScrollArea, edge_fades, rerender_on_scroll_change, reveal_item,
 };
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::main_content::{
@@ -59,6 +59,7 @@ actions!(
 
 const COLUMN_WIDTH: Pixels = px(320.);
 const COLUMN_GAP: Pixels = px(24.);
+const CARD_GAP: Pixels = px(12.);
 
 /// The footer's tabs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -233,18 +234,22 @@ impl BoardView {
 
     fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         self.reveal_column(self.column);
-        if let Some(scroll) = self.column_scrolls.get(self.column) {
-            scroll.scroll_to_item(self.card);
-        }
+        self.reveal_card(self.column, self.card);
         cx.notify();
     }
 
     /// Clear of the board's faded edges, as the task list's rows, so there's
     /// room to see the columns next to it.
     fn reveal_column(&self, column: usize) {
-        match self.board_scroll.bounds_for_item(column) {
-            Some(bounds) => reveal_column(&self.board_scroll, bounds),
-            None => self.board_scroll.scroll_to_item(column),
+        let scroll = &self.board_scroll;
+        reveal(scroll, column, scroll.bounds_for_item(column), Axis::Horizontal);
+    }
+
+    /// As far from its column's top and bottom, though they don't fade: the
+    /// cards' and columns' see-through backgrounds would show the fade.
+    fn reveal_card(&self, column: usize, card: usize) {
+        if let Some(scroll) = self.column_scrolls.get(column) {
+            reveal(scroll, card, scroll.bounds_for_item(card), Axis::Vertical);
         }
     }
 
@@ -407,27 +412,13 @@ impl BoardView {
             (_, false) => cursor + 1,
         };
         self.enter_mode(Mode::New, window, cx);
-        match self.tab {
-            BoardTab::Cards => self.column_scrolls[self.column].scroll_to_item(self.new_at),
-            BoardTab::Columns => self.reveal_new_column(),
-        }
-    }
-
-    /// Clear of the faded edges, as `reveal_column`, though it isn't laid out
-    /// yet: it will be where the column at `new_at` is, or past the last.
-    fn reveal_new_column(&self) {
-        let scroll = &self.board_scroll;
-        let bounds = scroll.bounds_for_item(self.new_at).or_else(|| {
-            let last = scroll.bounds_for_item(self.new_at.checked_sub(1)?)?;
-            Some(Bounds::new(
-                point(last.right() + COLUMN_GAP, last.top()),
-                last.size,
-            ))
-        });
-        match bounds {
-            Some(bounds) => reveal_column(scroll, bounds),
-            None => scroll.scroll_to_item(self.new_at),
-        }
+        // As the card or column at `new_at` would be, though it isn't laid
+        // out yet.
+        let (scroll, gap, axis) = match self.tab {
+            BoardTab::Cards => (&self.column_scrolls[self.column], CARD_GAP, Axis::Vertical),
+            BoardTab::Columns => (&self.board_scroll, COLUMN_GAP, Axis::Horizontal),
+        };
+        reveal(scroll, self.new_at, new_item_bounds(scroll, self.new_at, gap, axis), axis);
     }
 
     fn stop_editing(&mut self, cx: &mut Context<Self>) {
@@ -492,7 +483,7 @@ impl BoardView {
             }
         }
         self.reveal_column(self.column);
-        self.column_scrolls[self.column].scroll_to_item(self.card);
+        self.reveal_card(self.column, self.card);
     }
 
     /// The input Edit mode starts in.
@@ -708,7 +699,7 @@ impl BoardView {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap(CARD_GAP)
                     .px_4()
                     .pb_4()
                     .scrollbar_padding(px(16.))
@@ -732,6 +723,33 @@ impl BoardView {
             .child(div().px_4().pb_4().child(empty_slot(rgb(surface::BORDER).into())))
             .into_any_element()
     }
+}
+
+/// Scrolls item `index` clear of `scroll`'s ends: see `reveal_item`. Without
+/// its `bounds`, which it has once laid out, just into view.
+fn reveal(scroll: &ScrollHandle, index: usize, bounds: Option<Bounds<Pixels>>, axis: Axis) {
+    match bounds {
+        Some(bounds) => reveal_item(scroll, bounds, axis),
+        None => scroll.scroll_to_item(index),
+    }
+}
+
+/// Where an item about to be added at `at` will be: where the one at `at`
+/// is, or `gap` past the last, the size of either.
+fn new_item_bounds(
+    scroll: &ScrollHandle,
+    at: usize,
+    gap: Pixels,
+    axis: Axis,
+) -> Option<Bounds<Pixels>> {
+    scroll.bounds_for_item(at).or_else(|| {
+        let last = scroll.bounds_for_item(at.checked_sub(1)?)?;
+        let origin = match axis {
+            Axis::Vertical => point(last.left(), last.bottom() + gap),
+            Axis::Horizontal => point(last.right() + gap, last.top()),
+        };
+        Some(Bounds::new(origin, last.size))
+    })
 }
 
 /// A column's box, around its header and cards. Its caller colors the

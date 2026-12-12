@@ -126,7 +126,7 @@ impl Workspace {
                 window,
                 |this, board, card: &ShowCard, window, cx| {
                     let (board, column, card) = (board.clone(), card.column, card.card);
-                    let dialog = cx.new(|cx| CardDialog::new(board, column, card, cx));
+                    let dialog = cx.new(|cx| CardDialog::new(board, column, card, window, cx));
                     this.open_dialog(dialog, window, cx);
                 },
             ),

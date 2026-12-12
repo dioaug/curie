@@ -41,7 +41,7 @@ impl TaskListView {
     pub(super) fn move_cursor(&mut self, position: usize) {
         self.cursor = position.min(self.visible().len().saturating_sub(1));
         match self.list_scroll.bounds_for_item(self.cursor) {
-            Some(row) => reveal_row(&self.list_scroll, row),
+            Some(row) => reveal_row(&self.list_scroll, row, self.edge_fade()),
             None => self.list_scroll.scroll_to_item(self.cursor),
         }
     }
@@ -49,7 +49,7 @@ impl TaskListView {
     /// Scrolls to the row at `from` after it swaps places with `to`.
     pub(super) fn reveal_swapped_row(&self, from: usize, to: usize) {
         match swapped_row(&self.list_scroll, from, to) {
-            Some(row) => reveal_row(&self.list_scroll, row),
+            Some(row) => reveal_row(&self.list_scroll, row, self.edge_fade()),
             None => self.list_scroll.scroll_to_item(to),
         }
     }

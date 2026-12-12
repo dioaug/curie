@@ -40,7 +40,7 @@ const THUMB_ACTIVE: u32 = 0xffffff73;
 /// heights (text's line heights) can leave the last one a pixel past the end.
 const ROUNDING_OVERFLOW: Pixels = px(1.);
 
-/// How far the edges fade, with `fade_edges`.
+/// How far the edges fade, unless said otherwise.
 pub const EDGE_FADE: Pixels = px(120.);
 
 /// The scrollbar shows while the pointer is anywhere over this group.
@@ -64,7 +64,8 @@ pub struct ScrollArea {
     handle: Option<ScrollHandle>,
     visibility: ScrollbarVisibility,
     revealed_at: Option<Instant>,
-    fade: Option<Hsla>,
+    /// The background, and how far it fades.
+    fade: Option<(Hsla, Pixels)>,
     scrollbar_padding: Option<Pixels>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
@@ -105,10 +106,10 @@ impl ScrollArea {
     }
 
     /// Fades the content out at the top and bottom edges while there's more
-    /// of it past them, into `background`: the color behind the area. (gpui
-    /// can't fade the content itself, so this paints over it.)
-    pub fn fade_edges(mut self, background: impl Into<Hsla>) -> Self {
-        self.fade = Some(background.into());
+    /// of it past them, into `background`: the color behind the area, over
+    /// `length`. (gpui can't fade the content itself, so this paints over it.)
+    pub fn fade_edges(mut self, background: impl Into<Hsla>, length: Pixels) -> Self {
+        self.fade = Some((background.into(), length));
         self
     }
 
@@ -290,7 +291,7 @@ impl RenderOnce for ScrollArea {
 
         let fades = self
             .fade
-            .map(|color| edge_fades(&handle, color, Axis::Vertical));
+            .map(|(color, length)| edge_fades(&handle, color, Axis::Vertical, length));
         let thumb = Thumb::new(&handle).filter(|_| shown);
 
         let (outer, inner) = split_style(self.style);
@@ -460,11 +461,11 @@ fn overflows(handle: &ScrollHandle) -> bool {
 }
 
 /// Over a scrolling box's two ends, gradients from transparent to `color`,
-/// the box's background, so its content fades out there. Each strengthens
-/// over the first `EDGE_FADE` scrolled away from its end, so it doesn't pop
-/// in. Placed absolutely, over the box: their parent is the box's, relative,
+/// the box's background, so its content fades out there, `length` long.
+/// Each strengthens over the first `length` scrolled away from its end, so it
+/// doesn't pop in. Placed absolutely, over the box: their parent is the box's, relative,
 /// and the same size.
-pub fn edge_fades(handle: &ScrollHandle, color: Hsla, axis: Axis) -> Vec<Div> {
+pub fn edge_fades(handle: &ScrollHandle, color: Hsla, axis: Axis, length: Pixels) -> Vec<Div> {
     let (offset, max) = match axis {
         Axis::Vertical => (handle.offset().y, handle.max_offset().height),
         Axis::Horizontal => (handle.offset().x, handle.max_offset().width),
@@ -474,7 +475,7 @@ pub fn edge_fades(handle: &ScrollHandle, color: Hsla, axis: Axis) -> Vec<Div> {
     // a box that doesn't scroll.
     let scrolled = (-offset).clamp(px(0.), max);
     let left = max - scrolled;
-    let strength = |distance: Pixels| (distance / EDGE_FADE).clamp(0., 1.);
+    let strength = |distance: Pixels| (distance / length).clamp(0., 1.);
     // Angles are clockwise from the top: each towards its edge.
     let (start_angle, end_angle) = match axis {
         Axis::Vertical => (0., 180.),
@@ -487,8 +488,8 @@ pub fn edge_fades(handle: &ScrollHandle, color: Hsla, axis: Axis) -> Vec<Div> {
             linear_color_stop(color.opacity(strength), 1.),
         ));
         match axis {
-            Axis::Vertical => fade.left_0().right_0().h(EDGE_FADE),
-            Axis::Horizontal => fade.top_0().bottom_0().w(EDGE_FADE),
+            Axis::Vertical => fade.left_0().right_0().h(length),
+            Axis::Horizontal => fade.top_0().bottom_0().w(length),
         }
     };
     let start = (strength(scrolled) > 0.).then(|| {
@@ -576,14 +577,15 @@ pub fn scroll_y(list: &ScrollHandle) -> Pixels {
 }
 
 /// Scrolls the list the least it takes to keep `row` (in the list's
-/// unscrolled layout) clear of its faded edges, so there's room to see what
-/// comes next. Rows near the ends stop where the list stops scrolling.
-pub fn reveal_row(list: &ScrollHandle, row: Bounds<Pixels>) {
+/// unscrolled layout) `margin` clear of its ends, as far as they fade, so
+/// there's room to see what comes next. Rows near the ends stop where the
+/// list stops scrolling.
+pub fn reveal_row(list: &ScrollHandle, row: Bounds<Pixels>, margin: Pixels) {
     let view = list.bounds();
     // The top wins for a row too tall to clear both.
     let y = scroll_y(list)
-        .min(view.bottom() - EDGE_FADE - row.bottom())
-        .max(view.top() + EDGE_FADE - row.top());
+        .min(view.bottom() - margin - row.bottom())
+        .max(view.top() + margin - row.top());
     list.set_offset(point(
         list.offset().x,
         clamp_px(y, -list.max_offset().height, px(0.)),

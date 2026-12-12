@@ -3,8 +3,7 @@ mod drag;
 mod keys;
 mod menus;
 mod selection;
-/// Also how a board card's tasks are drawn.
-pub mod task_item;
+mod task_item;
 
 use std::time::{Duration, Instant};
 
@@ -20,7 +19,7 @@ use crate::components::button::{ButtonCommon, ButtonSize};
 use crate::components::checkbox::{CHECK_DURATION, checkbox};
 use crate::components::icon_button::IconButton;
 use crate::components::key_hint::key_hint;
-use crate::components::scroll_area::{ScrollArea, ScrollbarVisibility, scroll_y};
+use crate::components::scroll_area::{EDGE_FADE, ScrollArea, ScrollbarVisibility, scroll_y};
 use crate::components::text_input::{Edited, Submit, TextInput};
 use crate::layout::main_content::{
     CONTENT_MAX_WIDTH, FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, in_column, main_content,
@@ -45,6 +44,9 @@ const TASK_ROW: &str = "task-row";
 /// How long after a click a second one still makes a double-click; gpui's
 /// own constant on Linux, which it doesn't export.
 const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
+
+/// At the list's sides in a dialog, as the dialog's own content.
+const DIALOG_PADDING: Pixels = px(20.);
 
 pub struct TaskListView {
     /// Focused in Normal and Visual mode, so the list receives key presses.
@@ -92,6 +94,9 @@ pub struct TaskListView {
     /// is known, so only paint-time styles (like the background) react to it.
     drag: Option<Drag>,
     box_select: Option<BoxSelect>,
+    /// Shown in a dialog, under what the tasks belong to, rather than as a
+    /// view of its own: see `in_dialog`.
+    in_dialog: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -172,8 +177,36 @@ impl TaskListView {
             task_menu: None,
             drag: None,
             box_select: None,
+            in_dialog: false,
             _subscriptions,
         }
+    }
+
+    /// For a dialog, which shows what the tasks belong to above them: no
+    /// title of its own, and the dialog's padding. Its footer, with the mode,
+    /// is the dialog's. Esc with nothing to leave goes on to close it.
+    pub fn in_dialog(mut self) -> Self {
+        self.in_dialog = true;
+        self
+    }
+
+    /// What the view is on: the window, or the dialog's raised panel.
+    fn background(&self) -> u32 {
+        if self.in_dialog { surface::RAISED1 } else { surface::BASE }
+    }
+
+    /// How far the list's ends fade: less in a dialog, which is short.
+    fn edge_fade(&self) -> Pixels {
+        if self.in_dialog { EDGE_FADE * 0.65 } else { EDGE_FADE }
+    }
+
+    /// A step lighter than `background`.
+    fn hover_background(&self) -> u32 {
+        if self.in_dialog { surface::RAISED2 } else { surface::RAISED1 }
+    }
+
+    pub fn tasks(&self) -> &Tasks {
+        &self.tasks
     }
 
     fn enter_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
@@ -219,7 +252,7 @@ impl TaskListView {
         cx.notify();
     }
 
-    fn stop_typing(&mut self, cx: &mut Context<Self>) {
+    pub fn stop_typing(&mut self, cx: &mut Context<Self>) {
         if self.mode.is_typing() {
             self.save_edit(cx);
             self.mode = Mode::Normal;
@@ -579,7 +612,7 @@ impl Render for TaskListView {
                     } else if selected {
                         d.hover(|style| style.bg(rgba(colors::selection::HOVER)))
                     } else {
-                        d.hover(|style| style.bg(rgb(surface::RAISED1)))
+                        d.hover(|style| style.bg(rgb(self.hover_background())))
                     }
                 })
                 // Stop the click from moving focus to the app, so clicking a
@@ -710,7 +743,10 @@ impl Render for TaskListView {
             .child(mode_indicator)
             .child(filter_tabs);
 
+        let in_dialog = self.in_dialog;
         self.on_actions(main_content_wrapper(), cx)
+            // Under the dialog's other content: the height it leaves.
+            .when(in_dialog, |d| d.h_auto().flex_1().min_h_0())
             .track_focus(&self.focus_handle)
             // Dropping anywhere ends a drag; the task has already moved.
             // Heard wherever the pointer is, even outside the list.
@@ -743,10 +779,12 @@ impl Render for TaskListView {
                 }),
             )
             // Its padding added, so it lines up with the rows.
-            .child(main_content_header(
-                header,
-                CONTENT_MAX_WIDTH + (WIDE_PADDING - ROOT_PADDING) * 2.,
-            ))
+            .when(!in_dialog, |d| {
+                d.child(main_content_header(
+                    header,
+                    CONTENT_MAX_WIDTH + (WIDE_PADDING - ROOT_PADDING) * 2.,
+                ))
+            })
             .child(main_content(
                 // Spans the band, so the scrollbar is at the window's
                 // edge and the margins scroll the list too.
@@ -754,9 +792,9 @@ impl Render for TaskListView {
                     .track_scroll(&self.list_scroll)
                     .scrollbar_visibility(ScrollbarVisibility::Scrolling)
                     .reveal_scrollbar(self.moved_at)
-                    .fade_edges(rgb(surface::BASE))
+                    .fade_edges(rgb(self.background()), self.edge_fade())
                     .flex_1()
-                    .px(WIDE_PADDING)
+                    .px(if in_dialog { DIALOG_PADDING } else { WIDE_PADDING })
                     .py_3()
                     // Not a flex column: there, a row's height is
                     // measured at the width it has before `in_column`

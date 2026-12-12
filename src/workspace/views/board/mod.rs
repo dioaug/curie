@@ -16,7 +16,7 @@ use crate::actions::{
     NewBelow, NextTab, PrevTab, ToggleVisual,
 };
 use crate::components::scroll_area::{
-    ScrollArea, edge_fades, rerender_on_scroll_change, reveal_item,
+    EDGE_FADE, ScrollArea, edge_fades, rerender_on_scroll_change, reveal_item,
 };
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::main_content::{
@@ -218,6 +218,21 @@ impl BoardView {
 
     pub fn card(&self, column: usize, card: usize) -> Option<&Card> {
         self.board.columns.get(column)?.cards.get(card)
+    }
+
+    /// For the card's dialog, where they're changed.
+    pub fn set_card_tasks(
+        &mut self,
+        column: usize,
+        card: usize,
+        tasks: Tasks,
+        cx: &mut Context<Self>,
+    ) {
+        let column = self.board.columns.get_mut(column);
+        if let Some(card) = column.and_then(|column| column.cards.get_mut(card)) {
+            card.tasks = tasks;
+            cx.notify();
+        }
     }
 
     /// None in a column past the end, as when every column is deleted.
@@ -1012,6 +1027,7 @@ impl Render for BoardView {
                         &self.board_scroll,
                         rgb(surface::BASE).into(),
                         Axis::Horizontal,
+                        EDGE_FADE,
                     ))
                     .child(rerender_on_scroll_change(&self.board_scroll)),
             ))

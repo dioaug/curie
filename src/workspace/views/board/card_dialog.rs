@@ -1,23 +1,23 @@
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Window,
-    div, prelude::*, px, rgb,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    Subscription, Window, div, prelude::*, px, rgb,
 };
 
 use super::BoardView;
 use super::card::{description, priority_badge};
-use crate::components::checkbox::checkbox;
 use crate::components::dialog::Dialog;
-use crate::components::scroll_area::ScrollArea;
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{surface, text};
-use crate::workspace::views::task_list::task_item::{task_item, task_text};
+use crate::workspace::views::task_list::TaskListView;
 
-/// A board card's title and tasks.
+/// A board card's title and tasks. The tasks are a task list's, which takes
+/// the keys, so they work just as in a task list view.
 pub struct CardDialog {
-    focus_handle: FocusHandle,
     board: Entity<BoardView>,
     column: usize,
     card: usize,
+    tasks: Entity<TaskListView>,
+    _subscription: Subscription,
 }
 
 impl CardDialog {
@@ -25,55 +25,71 @@ impl CardDialog {
         board: Entity<BoardView>,
         column: usize,
         card: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let card_tasks = board
+            .read(cx)
+            .card(column, card)
+            .map(|card| card.tasks.clone())
+            .unwrap_or_default();
+        let tasks = cx.new(|cx| TaskListView::new(card_tasks, window, cx).in_dialog());
+        // Back to the card as they change, so its progress keeps up behind.
+        let _subscription = cx.observe(&tasks, |this, _, cx| this.save_tasks(cx));
+        // A task still being typed when the dialog closes is kept, as it
+        // would be in a task list.
+        cx.on_release(|this, cx| {
+            this.tasks.update(cx, |tasks, cx| tasks.stop_typing(cx));
+            this.save_tasks(cx);
+        })
+        .detach();
         Self {
-            focus_handle: cx.focus_handle(),
             board,
             column,
             card,
+            tasks,
+            _subscription,
         }
+    }
+
+    fn save_tasks(&self, cx: &mut App) {
+        let tasks = self.tasks.read(cx).tasks().clone();
+        let (column, card) = (self.column, self.card);
+        self.board
+            .update(cx, |board, cx| board.set_card_tasks(column, card, tasks, cx));
     }
 }
 
 impl EventEmitter<DismissEvent> for CardDialog {}
 
 impl Focusable for CardDialog {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.tasks.focus_handle(cx)
     }
 }
 
 impl Render for CardDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let line_height = window.line_height();
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let board = self.board.read(cx);
         let content = div()
-            .track_focus(&self.focus_handle)
             // Fills the panel's height, or shrinks to fit it, so the tasks
             // scroll.
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .p_5()
             .rounded_lg()
             .border(BORDER_WIDTH)
             // As the command palette's list.
             .border_color(rgb(surface::BORDER))
             .bg(rgb(surface::RAISED1))
             .when_some(board.card(self.column, self.card), |d, card| {
-                let tasks = card.tasks.iter().map(|task| {
-                    task_item(
-                        checkbox(task.is_done(), false, false, line_height),
-                        task_text(task.text.clone(), task.is_done()),
-                    )
-                });
                 d.child(
                     div()
-                        .px_2()
-                        .pt_1()
-                        .pb_5()
+                        // Lines up with the tasks' checkboxes.
+                        .px(px(30.))
+                        .pt_6()
+                        .pb_2()
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -94,23 +110,8 @@ impl Render for CardDialog {
                         )
                         .children(card.description.clone().map(description)),
                 )
-                .when(card.tasks.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_color(rgb(text::MUTED))
-                            .child("No tasks yet."),
-                    )
-                })
-                .child(
-                    ScrollArea::new("card-tasks")
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .children(tasks),
-                )
-            });
+            })
+            .child(self.tasks.clone());
         Dialog::new(content)
             .centered()
             .width(px(600.))

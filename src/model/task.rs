@@ -18,6 +18,7 @@ impl Filter {
     }
 }
 
+#[derive(Clone)]
 pub struct Task {
     pub text: String,
     // Private so `completed_at` can't fall out of step with it.
@@ -55,6 +56,7 @@ impl Task {
     }
 }
 
+#[derive(Clone, Default)]
 pub struct Tasks {
     tasks: Vec<Task>,
 }
@@ -70,10 +72,6 @@ impl Tasks {
 
     pub fn is_empty(&self) -> bool {
         self.tasks.is_empty()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &Task> {
-        self.tasks.iter()
     }
 
     pub fn get_mut(&mut self, index: usize) -> Option<&mut Task> {

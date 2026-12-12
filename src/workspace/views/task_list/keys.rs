@@ -116,6 +116,11 @@ impl TaskListView {
             cx.notify();
             return;
         }
+        // Nothing to leave: on to the dialog, which closes.
+        if self.in_dialog && self.mode == Mode::Normal {
+            cx.propagate();
+            return;
+        }
         self.unpin();
         // Leaving a text field doesn't bring the cursor's outline back.
         if !self.mode.is_typing() {

@@ -32,19 +32,38 @@ pub trait ViewTab: Copy + PartialEq + 'static {
         };
         Self::ALL[i]
     }
+
+    /// As `step`, past any tab not `enabled`; where there's none to go to,
+    /// this one.
+    fn step_among(self, forward: bool, enabled: impl Fn(Self) -> bool) -> Self {
+        let mut tab = self;
+        loop {
+            let next = tab.step(forward);
+            // At an end, or round to this one.
+            if next == tab || next == self {
+                return self;
+            }
+            if enabled(next) {
+                return next;
+            }
+            tab = next;
+        }
+    }
 }
 
-/// Each tab with its `count`; a click calls `on_select` with the tab.
+/// Each tab with its `count`, dimmed if `disabled`; a click on one that isn't
+/// calls `on_select` with the tab.
 pub fn view_tabs<T: ViewTab>(
     id: &'static str,
     selected: T,
     count: impl Fn(T) -> usize,
+    disabled: impl Fn(T) -> bool,
     on_select: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> Div {
     let index = T::ALL.iter().position(|&tab| tab == selected);
     let mut tabs = Tabs::new(id, index.unwrap_or(0));
     for &tab in T::ALL {
-        tabs = tabs.tab(tab.label(), count(tab));
+        tabs = tabs.tab(tab.label(), count(tab)).disabled(disabled(tab));
     }
     let tabs = tabs.on_select(move |i, window, cx| on_select(T::ALL[i], window, cx));
     div()
@@ -112,6 +131,15 @@ mod tests {
         assert_eq!(Stops::C.step(true), Stops::C);
         assert_eq!(Stops::C.step(false), Stops::B);
         assert_eq!(Stops::A.step(false), Stops::A);
+    }
+
+    #[test]
+    fn step_among_skips_tabs_not_enabled() {
+        assert_eq!(Stops::A.step_among(true, |tab| tab != Stops::B), Stops::C);
+        assert_eq!(Stops::C.step_among(false, |tab| tab != Stops::B), Stops::A);
+        assert_eq!(Stops::B.step_among(true, |tab| tab != Stops::C), Stops::B);
+        assert_eq!(Cycles::A.step_among(true, |tab| tab != Cycles::B), Cycles::A);
+        assert_eq!(Cycles::B.step_among(false, |tab| tab != Cycles::A), Cycles::B);
     }
 
     #[test]

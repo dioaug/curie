@@ -180,6 +180,12 @@ impl BoardView {
                 }
             }),
         ];
+        // Cards need a column to be in.
+        let tab = if board.columns.is_empty() {
+            BoardTab::Columns
+        } else {
+            BoardTab::Cards
+        };
         Self {
             focus_handle,
             title: SharedString::default(),
@@ -187,7 +193,7 @@ impl BoardView {
             board,
             column: 0,
             card: 0,
-            tab: BoardTab::Cards,
+            tab,
             mode: Mode::Normal,
             visual_anchor: 0,
             new_at: 0,
@@ -543,8 +549,22 @@ impl BoardView {
         window.focus(&input.focus_handle(cx));
     }
 
+    /// Without columns, there are no cards to show.
+    fn tab_enabled(&self, tab: BoardTab) -> bool {
+        tab != BoardTab::Cards || !self.board.columns.is_empty()
+    }
+
+    /// The next tab, or the previous, past one not enabled.
+    fn step_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let tab = self.tab.step_among(forward, |tab| self.tab_enabled(tab));
+        self.set_tab(tab, cx);
+    }
+
     /// A selection is of one tab's things, so it leaves Visual mode.
     fn set_tab(&mut self, tab: BoardTab, cx: &mut Context<Self>) {
+        if !self.tab_enabled(tab) {
+            return;
+        }
         if self.mode == Mode::Visual {
             self.mode = Mode::Normal;
         }
@@ -880,6 +900,7 @@ impl Render for BoardView {
                 BoardTab::Cards => card_count,
                 BoardTab::Columns => column_count,
             },
+            |tab| !self.tab_enabled(tab),
             move |tab, _, cx| {
                 view.update(cx, |this, cx| this.set_tab(tab, cx)).ok();
             },
@@ -962,10 +983,10 @@ impl Render for BoardView {
                 cx.listener(|this, _: &MoveColumnRight, _, cx| this.move_columns(true, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &NextTab, _, cx| this.set_tab(this.tab.step(true), cx)),
+                cx.listener(|this, _: &NextTab, _, cx| this.step_tab(true, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &PrevTab, _, cx| this.set_tab(this.tab.step(false), cx)),
+                cx.listener(|this, _: &PrevTab, _, cx| this.step_tab(false, cx)),
             )
             .child(main_content_header(header, None))
             .child(main_content(

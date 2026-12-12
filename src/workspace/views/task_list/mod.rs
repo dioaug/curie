@@ -695,6 +695,7 @@ impl Render for TaskListView {
             "filters",
             self.filter,
             |filter| self.tasks.count(filter),
+            |_| false,
             move |filter, window, cx| {
                 view.update(cx, |this, cx| this.set_filter(filter, window, cx))
                     .ok();

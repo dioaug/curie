@@ -12,10 +12,16 @@ use crate::theme::colors::{surface, text};
 
 type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+struct Tab {
+    label: SharedString,
+    count: usize,
+    disabled: bool,
+}
+
 #[derive(IntoElement)]
 pub struct Tabs {
     id: ElementId,
-    tabs: Vec<(SharedString, usize)>,
+    tabs: Vec<Tab>,
     selected: usize,
     on_select: Option<SelectHandler>,
 }
@@ -32,7 +38,19 @@ impl Tabs {
     }
 
     pub fn tab(mut self, label: impl Into<SharedString>, count: usize) -> Self {
-        self.tabs.push((label.into(), count));
+        self.tabs.push(Tab {
+            label: label.into(),
+            count,
+            disabled: false,
+        });
+        self
+    }
+
+    /// Dims the tab last added, which then can't be clicked.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.disabled = disabled;
+        }
         self
     }
 
@@ -51,9 +69,10 @@ impl RenderOnce for Tabs {
             .tabs
             .into_iter()
             .enumerate()
-            .map(|(i, (label, count))| {
+            .map(|(i, tab)| {
                 let selected = i == self.selected;
                 let hovered = hovered.clone();
+                let on_select = self.on_select.clone().filter(|_| !tab.disabled);
                 // The mode indicator's box, so the two match.
                 div()
                     .id(i)
@@ -65,9 +84,9 @@ impl RenderOnce for Tabs {
                     .gap_1()
                     .pt(px(2.))
                     .rounded_md()
-                    .cursor_pointer()
                     .when(selected, |d| d.bg(rgb(surface::RAISED1)))
-                    .text_color(if selected || hovered_tab == Some(i) {
+                    .when(tab.disabled, |d| d.opacity(0.4))
+                    .text_color(if selected || (hovered_tab == Some(i) && !tab.disabled) {
                         rgb(text::STRONG)
                     } else {
                         rgb(text::SECONDARY)
@@ -82,14 +101,15 @@ impl RenderOnce for Tabs {
                             cx.notify();
                         });
                     })
-                    .when_some(self.on_select.clone(), |d, on_select| {
-                        d.on_click(move |_, window, cx| on_select(i, window, cx))
+                    .when_some(on_select, |d, on_select| {
+                        d.cursor_pointer()
+                            .on_click(move |_, window, cx| on_select(i, window, cx))
                     })
-                    .child(label)
+                    .child(tab.label)
                     .child(
                         div()
                             .text_color(rgb(text::SECONDARY))
-                            .child(count.to_string()),
+                            .child(tab.count.to_string()),
                     )
             });
         div()

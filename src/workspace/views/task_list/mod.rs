@@ -21,6 +21,7 @@ use crate::components::checkbox::{CHECK_DURATION, checkbox};
 use crate::components::icon_button::IconButton;
 use crate::components::key_hint::key_hint;
 use crate::components::scroll_area::{ScrollArea, ScrollbarVisibility, scroll_y};
+use crate::components::tabs::Tabs;
 use crate::components::text_input::{Edited, Submit, TextInput};
 use crate::layout::main_content::{
     CONTENT_MAX_WIDTH, FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, in_column, main_content,
@@ -35,7 +36,7 @@ use drag::{Drag, DraggedTask, NoDragPreview};
 use task_item::{drag_preview, group_drag_preview, new_task_item, task_item, task_text};
 
 pub use keys::{
-    Delete, MoveTaskDown, MoveTaskUp, NextFilter, PrevFilter, ToggleDone, ToggleVisual,
+    Delete, MoveTaskDown, MoveTaskUp, ToggleDone, ToggleVisual,
 };
 
 /// Hover group name for a task row; each row's delete button reacts only to
@@ -90,7 +91,6 @@ pub struct TaskListView {
     /// The filter tab under the pointer. Tracked by hand because gpui's
     /// `.hover()` can't change text color: text is laid out before hover state
     /// is known, so only paint-time styles (like the background) react to it.
-    hovered_filter: Option<Filter>,
     drag: Option<Drag>,
     box_select: Option<BoxSelect>,
     _subscriptions: Vec<Subscription>,
@@ -171,7 +171,6 @@ impl TaskListView {
             moved_at: None,
             new_task_index: 0,
             task_menu: None,
-            hovered_filter: None,
             drag: None,
             box_select: None,
             _subscriptions,
@@ -692,50 +691,16 @@ impl Render for TaskListView {
             });
 
         let mode_indicator = mode_badge(self.mode, self.workspace_mode);
-        let filter_tabs = div()
-            .flex()
-            .text_xs()
-            .font_weight(FontWeight::BOLD)
-            .children(Filter::ALL.map(|filter| {
-                let active = filter == self.filter;
-                let hovered = self.hovered_filter == Some(filter);
-                let count = self.tasks.count(filter);
-                // The mode indicator's box, so the two match.
-                div()
-                    .id(filter_label(filter))
-                    .px_2()
-                    .h_6()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .pt(px(2.))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(active, |d| d.bg(rgb(surface::RAISED1)))
-                    .text_color(if active || hovered {
-                        rgb(text::STRONG)
-                    } else {
-                        rgb(text::SECONDARY)
-                    })
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if *hovered {
-                            this.hovered_filter = Some(filter);
-                        } else if this.hovered_filter == Some(filter) {
-                            this.hovered_filter = None;
-                        }
-                        cx.notify();
-                    }))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.set_filter(filter, window, cx)),
-                    )
-                    .gap_1()
-                    .child(filter_label(filter))
-                    .child(
-                        div()
-                            .text_color(rgb(text::SECONDARY))
-                            .child(count.to_string()),
-                    )
-            }));
+        let selected = Filter::ALL.iter().position(|&filter| filter == self.filter);
+        let mut filter_tabs = Tabs::new("filters", selected.unwrap_or(0));
+        for filter in Filter::ALL {
+            filter_tabs = filter_tabs.tab(filter_label(filter), self.tasks.count(filter));
+        }
+        let view = cx.entity().downgrade();
+        let filter_tabs = filter_tabs.on_select(move |i, window, cx| {
+            view.update(cx, |this, cx| this.set_filter(Filter::ALL[i], window, cx))
+                .ok();
+        });
 
         let footer = div()
             .px(FOOTER_PADDING - ROOT_PADDING)

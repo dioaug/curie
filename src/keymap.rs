@@ -8,6 +8,7 @@ use gpui::{App, KeyBinding};
 
 use crate::actions::{
     Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
+    NextTab, PrevTab,
 };
 use crate::workspace::command_palette::{
     Back, Confirm, CopyAll, CutAll, DeleteSelection, ExtendEnd, ExtendHome, ExtendLeft,
@@ -16,10 +17,11 @@ use crate::workspace::command_palette::{
     SelectPrev,
 };
 use crate::workspace::views::board::{
-    MoveCardDown, MoveCardLeft, MoveCardRight, MoveCardUp, NextColumn, OpenCard, PrevColumn,
+    MoveCardDown, MoveCardLeft, MoveCardRight, MoveCardUp, MoveColumnLeft, MoveColumnRight,
+    NextColumn, OpenCard, PrevColumn,
 };
 use crate::workspace::views::task_list::{
-    Delete, MoveTaskDown, MoveTaskUp, NextFilter, PrevFilter, ToggleDone, ToggleVisual,
+    Delete, MoveTaskDown, MoveTaskUp, ToggleDone, ToggleVisual,
 };
 use crate::workspace::{CommandMode, OpenEntry, ToggleSwitchMode};
 
@@ -36,6 +38,9 @@ fn bindings() -> Vec<KeyBinding> {
     // The palette itself has the keys only with a selection across fields.
     const PALETTE: &str = "CommandPalette && !TextInput";
     const BOARD: &str = "Board";
+    // The keys for the cards, which the Columns tab hides.
+    const BOARD_CARDS: &str = "Board && tab == cards";
+    const BOARD_COLUMNS: &str = "Board && tab == columns";
 
     vec![
         // A dialog keeps the keys till it's closed.
@@ -115,8 +120,8 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("k", MoveUp, Some(TASK_LIST)),
         KeyBinding::new("up", MoveUp, Some(TASK_LIST)),
         KeyBinding::new("ctrl-k", MoveUp, Some(TASK_LIST)),
-        KeyBinding::new("ctrl-l", NextFilter, Some(TASK_LIST)),
-        KeyBinding::new("ctrl-h", PrevFilter, Some(TASK_LIST)),
+        KeyBinding::new("tab", NextTab, Some(TASK_LIST)),
+        KeyBinding::new("shift-tab", PrevTab, Some(TASK_LIST)),
         KeyBinding::new("g", MoveToTop, Some(TASK_LIST)),
         KeyBinding::new("shift-g", MoveToBottom, Some(TASK_LIST)),
         KeyBinding::new("i", Edit, Some("TaskList && mode == normal")),
@@ -130,23 +135,29 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("space", ToggleDone, Some(TASK_LIST)),
         KeyBinding::new("enter", ToggleDone, Some(TASK_LIST)),
         KeyBinding::new("d", Delete, Some(TASK_LIST)),
-        KeyBinding::new("j", MoveDown, Some(BOARD)),
-        KeyBinding::new("down", MoveDown, Some(BOARD)),
-        KeyBinding::new("ctrl-j", MoveDown, Some(BOARD)),
-        KeyBinding::new("k", MoveUp, Some(BOARD)),
-        KeyBinding::new("up", MoveUp, Some(BOARD)),
-        KeyBinding::new("ctrl-k", MoveUp, Some(BOARD)),
-        KeyBinding::new("g", MoveToTop, Some(BOARD)),
-        KeyBinding::new("shift-g", MoveToBottom, Some(BOARD)),
+        KeyBinding::new("j", MoveDown, Some(BOARD_CARDS)),
+        KeyBinding::new("down", MoveDown, Some(BOARD_CARDS)),
+        KeyBinding::new("ctrl-j", MoveDown, Some(BOARD_CARDS)),
+        KeyBinding::new("k", MoveUp, Some(BOARD_CARDS)),
+        KeyBinding::new("up", MoveUp, Some(BOARD_CARDS)),
+        KeyBinding::new("ctrl-k", MoveUp, Some(BOARD_CARDS)),
+        KeyBinding::new("g", MoveToTop, Some(BOARD_CARDS)),
+        KeyBinding::new("shift-g", MoveToBottom, Some(BOARD_CARDS)),
         KeyBinding::new("h", PrevColumn, Some(BOARD)),
         KeyBinding::new("left", PrevColumn, Some(BOARD)),
         KeyBinding::new("l", NextColumn, Some(BOARD)),
         KeyBinding::new("right", NextColumn, Some(BOARD)),
-        KeyBinding::new("ctrl-shift-j", MoveCardDown, Some(BOARD)),
-        KeyBinding::new("ctrl-shift-k", MoveCardUp, Some(BOARD)),
-        KeyBinding::new("ctrl-shift-h", MoveCardLeft, Some(BOARD)),
-        KeyBinding::new("ctrl-shift-l", MoveCardRight, Some(BOARD)),
-        KeyBinding::new("space", OpenCard, Some(BOARD)),
+        KeyBinding::new("ctrl-shift-j", MoveCardDown, Some(BOARD_CARDS)),
+        KeyBinding::new("ctrl-shift-k", MoveCardUp, Some(BOARD_CARDS)),
+        KeyBinding::new("ctrl-shift-h", MoveCardLeft, Some(BOARD_CARDS)),
+        KeyBinding::new("ctrl-shift-l", MoveCardRight, Some(BOARD_CARDS)),
+        KeyBinding::new("space", OpenCard, Some(BOARD_CARDS)),
+        KeyBinding::new("ctrl-shift-h", MoveColumnLeft, Some(BOARD_COLUMNS)),
+        KeyBinding::new("ctrl-shift-k", MoveColumnLeft, Some(BOARD_COLUMNS)),
+        KeyBinding::new("ctrl-shift-l", MoveColumnRight, Some(BOARD_COLUMNS)),
+        KeyBinding::new("ctrl-shift-j", MoveColumnRight, Some(BOARD_COLUMNS)),
+        KeyBinding::new("tab", NextTab, Some(BOARD)),
+        KeyBinding::new("shift-tab", PrevTab, Some(BOARD)),
         KeyBinding::new(
             "ctrl-shift-j",
             MoveTaskDown,
@@ -193,7 +204,8 @@ mod tests {
     const TITLE: &[&str] = &["Workspace mode=edit", "TextInput"];
     /// A new sidebar item's title being typed.
     const NEW_TITLE: &[&str] = &["Workspace mode=new", "TextInput"];
-    const BOARD: &[&str] = &["Workspace", "Board"];
+    const BOARD: &[&str] = &["Workspace", "Board tab=cards"];
+    const BOARD_COLUMNS: &[&str] = &["Workspace", "Board tab=columns"];
 
     #[test]
     fn colon_opens_command_mode_unless_typing() {
@@ -253,8 +265,22 @@ mod tests {
         assert!(runs("space", BOARD, &OpenCard));
         // A dialog over the board keeps the keys.
         let dialog = &["Workspace", "Dialog"];
-        for key in ["j", "l", "space", "ctrl-shift-l"] {
+        for key in ["j", "l", "space", "ctrl-shift-l", "tab"] {
             assert!(action_for(key, dialog).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_columns_tab_moves_whole_columns_and_leaves_the_cards() {
+        assert!(runs("h", BOARD_COLUMNS, &PrevColumn));
+        assert!(runs("l", BOARD_COLUMNS, &NextColumn));
+        assert!(runs("ctrl-shift-h", BOARD_COLUMNS, &MoveColumnLeft));
+        assert!(runs("ctrl-shift-k", BOARD_COLUMNS, &MoveColumnLeft));
+        assert!(runs("ctrl-shift-l", BOARD_COLUMNS, &MoveColumnRight));
+        assert!(runs("ctrl-shift-j", BOARD_COLUMNS, &MoveColumnRight));
+        assert!(runs("shift-tab", BOARD_COLUMNS, &PrevTab));
+        for key in ["j", "k", "down", "up", "ctrl-j", "ctrl-k", "g", "shift-g", "space"] {
+            assert!(action_for(key, BOARD_COLUMNS).is_none(), "{key}");
         }
     }
 
@@ -371,13 +397,14 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_h_and_l_change_the_filter() {
-        for contexts in [NORMAL, VISUAL] {
-            assert!(runs("ctrl-l", contexts, &NextFilter));
-            assert!(runs("ctrl-h", contexts, &PrevFilter));
+    fn tab_and_shift_tab_change_the_tab() {
+        for contexts in [NORMAL, VISUAL, BOARD] {
+            assert!(runs("tab", contexts, &NextTab));
+            assert!(runs("shift-tab", contexts, &PrevTab));
         }
-        for contexts in [EDIT, NEW, SWITCH, COMMAND] {
-            assert!(action_for("ctrl-l", contexts).is_none());
+        for contexts in [EDIT, NEW, SWITCH] {
+            assert!(action_for("tab", contexts).is_none());
         }
+        assert!(action_for("ctrl-l", NORMAL).is_none());
     }
 }

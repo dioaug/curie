@@ -50,6 +50,18 @@ impl Board {
         Some(to)
     }
 
+    /// Swaps column `column` with the one on its right, or its left;
+    /// returns where it went, or `None` at the end.
+    pub fn move_column(&mut self, column: usize, right: bool) -> Option<usize> {
+        let to = if right {
+            (column + 1 < self.columns.len()).then_some(column + 1)?
+        } else {
+            column.checked_sub(1)?
+        };
+        self.columns.swap(column, to);
+        Some(to)
+    }
+
     /// Moves column `column`'s card `card` to the column on the right, or on
     /// the left, at the same height, or last if that one is shorter;
     /// returns where it went, or `None` at the end.
@@ -258,6 +270,18 @@ mod tests {
         assert_eq!(board.move_card_across(0, 0, false), None);
         assert_eq!(board.move_card_across(1, 2, false), Some((0, 1)));
         assert_eq!(titles(&board, 0), ["b", "d"]);
+    }
+
+    #[test]
+    fn move_column_swaps_with_a_neighbour() {
+        let mut board = board();
+        assert_eq!(board.move_column(0, true), Some(1));
+        assert_eq!(titles(&board, 0), ["d"]);
+        assert_eq!(titles(&board, 1), ["a", "b", "c"]);
+        assert_eq!(board.move_column(1, true), None);
+        assert_eq!(board.move_column(0, false), None);
+        assert_eq!(board.move_column(1, false), Some(0));
+        assert_eq!(titles(&board, 0), ["a", "b", "c"]);
     }
 
     #[test]

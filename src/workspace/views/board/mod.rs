@@ -3,13 +3,14 @@ pub mod card_dialog;
 
 use gpui::{
     AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, ScrollHandle, SharedString,
+    IntoElement, KeyContext, ParentElement, Pixels, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, actions, div, prelude::FluentBuilder, px, rgb,
     rgba, transparent_black,
 };
 
-use crate::actions::{MoveDown, MoveToBottom, MoveToTop, MoveUp};
+use crate::actions::{MoveDown, MoveToBottom, MoveToTop, MoveUp, NextTab, PrevTab};
 use crate::components::scroll_area::ScrollArea;
+use crate::components::tabs::Tabs;
 use crate::layout::main_content::{
     FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, main_content, main_content_footer,
     main_content_header, main_content_wrapper,
@@ -33,10 +34,39 @@ actions!(
         MoveCardRight,
         /// The cursor's card, in a dialog.
         OpenCard,
+        /// The cursor's column past its neighbour, on the Columns tab.
+        MoveColumnLeft,
+        MoveColumnRight,
     ]
 );
 
 const COLUMN_WIDTH: Pixels = px(320.);
+
+/// The footer's tabs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoardTab {
+    Cards,
+    Columns,
+}
+
+impl BoardTab {
+    const ALL: [BoardTab; 2] = [BoardTab::Cards, BoardTab::Columns];
+
+    /// Its name in the key context, for bindings that work on one tab.
+    fn context_name(self) -> &'static str {
+        match self {
+            BoardTab::Cards => "cards",
+            BoardTab::Columns => "columns",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            BoardTab::Cards => "Cards",
+            BoardTab::Columns => "Columns",
+        }
+    }
+}
 
 /// Asks the workspace to show a card in a dialog.
 pub struct ShowCard {
@@ -57,6 +87,7 @@ pub struct BoardView {
     /// column.
     column: usize,
     card: usize,
+    tab: BoardTab,
     /// Sideways, through the columns.
     board_scroll: ScrollHandle,
     /// Each column's, down through its cards.
@@ -73,6 +104,7 @@ impl BoardView {
             board,
             column: 0,
             card: 0,
+            tab: BoardTab::Cards,
             board_scroll: ScrollHandle::new(),
             column_scrolls,
         }
@@ -127,6 +159,18 @@ impl BoardView {
         }
     }
 
+    fn move_column(&mut self, right: bool, cx: &mut Context<Self>) {
+        if let Some(to) = self.board.move_column(self.column, right) {
+            self.column_scrolls.swap(self.column, to);
+            self.move_cursor(to, self.card, cx);
+        }
+    }
+
+    fn set_tab(&mut self, tab: BoardTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
     fn render_column(&self, c: usize, column: &Column, cx: &mut Context<Self>) -> AnyElement {
         // Muted while the command palette or the sidebar has the keys, as
         // the task list's cursor is.
@@ -135,6 +179,9 @@ impl BoardView {
         } else {
             rgb(ACCENT)
         };
+        // On the Columns tab the cursor is on the whole column, not a card.
+        let at_cursor = c == self.column;
+        let on_cards = self.tab == BoardTab::Cards;
         let header = div()
             .flex()
             .items_center()
@@ -160,10 +207,9 @@ impl BoardView {
                     .child(column.cards.len().to_string()),
             );
         let cards = column.cards.iter().enumerate().map(|(i, item)| {
-            let at_cursor = c == self.column && i == self.card;
             card(item)
                 .id(("card", i))
-                .border_color(if at_cursor {
+                .border_color(if on_cards && at_cursor && i == self.card {
                     cursor_color
                 } else {
                     transparent_black().into()
@@ -183,7 +229,7 @@ impl BoardView {
                 .rounded_lg()
                 .border_2()
                 .border_dashed()
-                .border_color(if c == self.column {
+                .border_color(if on_cards && at_cursor {
                     cursor_color
                 } else {
                     match column.color {
@@ -202,6 +248,13 @@ impl BoardView {
             .flex()
             .flex_col()
             .rounded_2xl()
+            // Always there, so the cursor's doesn't shift the layout.
+            .border_2()
+            .border_color(if !on_cards && at_cursor {
+                cursor_color
+            } else {
+                transparent_black().into()
+            })
             .bg(match column.color {
                 // Its color at 8%, over the window's.
                 Some(color) => rgba(color << 8 | 0x14),
@@ -249,8 +302,23 @@ impl Render for BoardView {
             .map(|(c, column)| self.render_column(c, column, cx))
             .collect();
 
+        let selected = BoardTab::ALL.iter().position(|&tab| tab == self.tab);
+        let cards = self.board.columns.iter().map(|column| column.cards.len()).sum();
+        let view = cx.entity().downgrade();
+        let tabs = Tabs::new("board-tabs", selected.unwrap_or(0))
+            .tab(BoardTab::Cards.label(), cards)
+            .tab(BoardTab::Columns.label(), self.board.columns.len())
+            .on_select(move |i, _, cx| {
+                view.update(cx, |this, cx| this.set_tab(BoardTab::ALL[i], cx))
+                    .ok();
+            });
+
+        let mut context = KeyContext::default();
+        context.add("Board");
+        context.set("tab", self.tab.context_name());
+
         main_content_wrapper()
-            .key_context("Board")
+            .key_context(context)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &MoveDown, _, cx| {
                 this.move_cursor(this.column, this.card + 1, cx)
@@ -279,6 +347,14 @@ impl Render for BoardView {
                 cx.listener(|this, _: &MoveCardRight, _, cx| this.move_card_across(true, cx)),
             )
             .on_action(cx.listener(|this, _: &OpenCard, _, cx| this.open_card(cx)))
+            .on_action(
+                cx.listener(|this, _: &MoveColumnLeft, _, cx| this.move_column(false, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveColumnRight, _, cx| this.move_column(true, cx)),
+            )
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.set_tab(BoardTab::Columns, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.set_tab(BoardTab::Cards, cx)))
             .child(main_content_header(header, None))
             .child(main_content(
                 div()
@@ -304,7 +380,10 @@ impl Render for BoardView {
                 div()
                     .px(FOOTER_PADDING - ROOT_PADDING)
                     .flex()
-                    .child(mode_badge(Mode::Normal, self.workspace_mode)),
+                    .items_center()
+                    .justify_between()
+                    .child(mode_badge(Mode::Normal, self.workspace_mode))
+                    .child(tabs),
                 None,
             ))
     }

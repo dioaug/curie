@@ -159,6 +159,8 @@ pub struct TextInput {
     scroll_x: Pixels,
     cursor_visible: bool,
     _blink_task: Task<()>,
+    /// As of the last render: see `render`.
+    was_focused: bool,
     plain: bool,
     wrap: bool,
     fit_width: bool,
@@ -186,6 +188,7 @@ impl TextInput {
             scroll_x: px(0.),
             cursor_visible: true,
             _blink_task: Task::ready(()),
+            was_focused: false,
             plain: false,
             wrap: false,
             fit_width: false,
@@ -1111,7 +1114,14 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Gaining focus shows the cursor, wherever the blink was: the input
+        // renders then, to draw it.
+        let focused = self.focus_handle.is_focused(window);
+        if focused && !self.was_focused {
+            self.restart_blink(cx);
+        }
+        self.was_focused = focused;
         div()
             .flex()
             .key_context(CONTEXT)

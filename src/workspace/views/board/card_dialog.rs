@@ -88,8 +88,9 @@ impl Render for CardDialog {
                     div()
                         // Lines up with the tasks' checkboxes.
                         .px(px(30.))
-                        .pt_6()
-                        .pb_2()
+                        .py_6()
+                        .border_b(BORDER_WIDTH)
+                        .border_color(rgb(surface::BORDER))
                         .flex()
                         .flex_col()
                         .gap_1()

@@ -6,7 +6,7 @@ use gpui::{
 use crate::components::text_input::TextInput;
 use crate::model::board::{Card, Priority};
 use crate::theme::BORDER_WIDTH;
-use crate::theme::colors::{ACCENT, priority, surface, text};
+use crate::theme::colors::{ACCENT, NEW_MODE, priority, surface, text};
 
 /// Around each field's text, inside the box's border.
 const FIELD_PADDING_X: Pixels = px(8.);
@@ -45,23 +45,38 @@ pub fn card(card: &Card, editors: Option<CardEditors>) -> Div {
             card.description.clone().map(IntoElement::into_any_element),
         ),
     };
-    div()
-        .p_5()
-        .rounded_lg()
-        // Always there, so the cursor's doesn't shift the layout.
-        .border(BORDER_WIDTH)
+    frame()
         .border_color(transparent_black())
         // Translucent white, as a ghost button's: it lightens its column,
         // whatever its color, by the same amount. 6%, as one pressed.
         .bg(rgba(0xffffff0f))
-        .flex()
-        .flex_col()
-        .gap_3()
         .when_some(card.priority, |d, level| {
             d.child(div().flex().child(priority_badge(level)))
         })
         .child(fields(title, description_text, focus))
         .child(progress(card.progress()))
+}
+
+/// A card not added yet, as the sidebar's: in New mode's color, on the
+/// sunken background. Its title and description are typed where they'll
+/// show, without the boxes Edit mode puts them in, as a new card has them.
+pub fn new_card(title: &Entity<TextInput>, description: &Entity<TextInput>) -> Div {
+    frame()
+        .border_color(rgb(NEW_MODE))
+        .bg(rgb(surface::SUNKEN))
+        .child(fields(title.clone(), Some(description.clone()), None))
+        .child(progress(0.))
+}
+
+fn frame() -> Div {
+    div()
+        .p_5()
+        .rounded_lg()
+        // Always there, so the cursor's doesn't shift the layout.
+        .border(BORDER_WIDTH)
+        .flex()
+        .flex_col()
+        .gap_3()
 }
 
 /// Which field being edited has the keys.

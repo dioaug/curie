@@ -4,15 +4,16 @@ pub mod card_dialog;
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement, IntoElement, KeyContext, ParentElement, Pixels, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions,
-    div, prelude::FluentBuilder, px, rgb, rgba, transparent_black,
+    AnyElement, App, AppContext, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, KeyContext, MouseButton,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, Window, actions, div,
+    prelude::FluentBuilder, px, rgb, rgba, transparent_black,
 };
 
 use crate::actions::{
-    Cancel, Delete, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NextTab,
-    PrevTab, ToggleVisual,
+    Cancel, Delete, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove,
+    NewBelow, NextTab, PrevTab, ToggleVisual,
 };
 use crate::components::scroll_area::ScrollArea;
 use crate::components::text_input::{Submit, TextInput};
@@ -24,9 +25,10 @@ use crate::layout::mode_badge::mode_badge;
 use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::board::{Board, Card, Column, shift};
+use crate::model::task::Tasks;
 use crate::theme::BORDER_WIDTH;
-use crate::theme::colors::{ACCENT, selection, surface, text};
-use card::{CardEditors, card};
+use crate::theme::colors::{ACCENT, NEW_MODE, selection, surface, text};
+use card::{CardEditors, card, new_card};
 
 actions!(
     board,
@@ -124,8 +126,11 @@ pub struct BoardView {
     tab: BoardTab,
     /// Normal; Edit while the cursor's card, or its column's title, is
     /// edited; Visual while cards in the cursor's column, or columns, are
-    /// selected.
+    /// selected; New while a card or column is added.
     mode: Mode,
+    /// Where New mode's card goes in the cursor's column, or its column
+    /// among the columns.
+    new_at: usize,
     /// Where the Visual selection started: a card in the cursor's column on
     /// the Cards tab, a column on the Columns tab. It spans from here to the
     /// cursor.
@@ -148,9 +153,10 @@ impl BoardView {
         let card_description_input = cx.new(|cx| TextInput::new("Description", cx).plain().wrap());
         // As wide as its text, as the title it stands in for: the column's
         // count stays just after it.
-        let column_title_input = cx.new(|cx| TextInput::new("Title", cx).plain().fit_width());
+        let column_title_input =
+            cx.new(|cx| TextInput::new("Column Title", cx).plain().fit_width());
         let _subscriptions = vec![
-            // Enter in either saves and goes back to Normal.
+            // Enter in any saves, or adds, and goes back to Normal.
             cx.subscribe_in(&card_title_input, window, |this, _, _: &Submit, window, cx| {
                 this.enter_mode(Mode::Normal, window, cx)
             }),
@@ -160,8 +166,9 @@ impl BoardView {
             cx.subscribe_in(&column_title_input, window, |this, _, _: &Submit, window, cx| {
                 this.enter_mode(Mode::Normal, window, cx)
             }),
-            // Clicking outside the inputs leaves Edit mode, keeping the edit,
-            // as does anything that takes the keys away, as in the task list.
+            // Clicking outside the inputs leaves Edit or New mode, keeping
+            // what was typed, as does anything that takes the keys away, as
+            // in the task list.
             cx.on_focus(&focus_handle, window, |this, _, cx| this.stop_editing(cx)),
             cx.on_focus_out(&focus_handle, window, |this, _, window, cx| {
                 if window.is_window_active() {
@@ -179,6 +186,7 @@ impl BoardView {
             tab: BoardTab::Cards,
             mode: Mode::Normal,
             visual_anchor: 0,
+            new_at: 0,
             card_title_input,
             card_description_input,
             column_title_input,
@@ -317,12 +325,11 @@ impl BoardView {
     }
 
     /// Edit mode edits the cursor's card on the Cards tab, and its column's
-    /// title on the Columns tab.
+    /// title on the Columns tab. New mode adds one, at `new_at`.
     fn enter_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
-        // Leaving Edit mode, by any route, keeps the edit (like Vim).
-        if mode != Mode::Edit {
-            self.save_edit(cx);
-        }
+        // Leaving Edit or New mode, by any route, keeps what was typed (like
+        // Vim).
+        self.save_typing(cx);
         if mode == Mode::Visual {
             if self.tab == BoardTab::Cards && self.card(self.column, self.card).is_none() {
                 return;
@@ -352,6 +359,15 @@ impl BoardView {
                 }
             }
             window.focus(&self.first_field().focus_handle(cx));
+        } else if mode == Mode::New {
+            for input in [
+                &self.card_title_input,
+                &self.card_description_input,
+                &self.column_title_input,
+            ] {
+                input.update(cx, |input, cx| input.clear(cx));
+            }
+            window.focus(&self.first_field().focus_handle(cx));
         } else {
             window.focus(&self.focus_handle);
         }
@@ -359,12 +375,95 @@ impl BoardView {
         cx.notify();
     }
 
+    /// Starts adding a card below the cursor's, or above it; on the Columns
+    /// tab, a column on its right, or its left. It's added once its title is
+    /// typed: see `save_new`.
+    fn new_item(&mut self, before: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (cursor, count) = match self.tab {
+            BoardTab::Cards => {
+                // A card needs a column to go in.
+                if self.board.columns.is_empty() {
+                    return;
+                }
+                (self.card, self.cards_in(self.column))
+            }
+            BoardTab::Columns => (self.column, self.board.columns.len()),
+        };
+        self.new_at = match (count, before) {
+            (0, _) => 0,
+            (_, true) => cursor,
+            (_, false) => cursor + 1,
+        };
+        self.enter_mode(Mode::New, window, cx);
+        match self.tab {
+            BoardTab::Cards => self.column_scrolls[self.column].scroll_to_item(self.new_at),
+            BoardTab::Columns => self.board_scroll.scroll_to_item(self.new_at),
+        }
+    }
+
     fn stop_editing(&mut self, cx: &mut Context<Self>) {
-        if self.mode == Mode::Edit {
-            self.save_edit(cx);
+        if self.mode.is_typing() {
+            self.save_typing(cx);
             self.mode = Mode::Normal;
             cx.notify();
         }
+    }
+
+    fn save_typing(&mut self, cx: &App) {
+        match self.mode {
+            Mode::Edit => self.save_edit(cx),
+            Mode::New => self.save_new(cx),
+            Mode::Normal | Mode::Visual => {}
+        }
+    }
+
+    /// Adds New mode's card or column, with the cursor on it; with an empty
+    /// title, nothing.
+    fn save_new(&mut self, cx: &App) {
+        let text = |input: &Entity<TextInput>| input.read(cx).text().trim().to_owned();
+        match self.tab {
+            BoardTab::Cards => {
+                let (title, description) =
+                    (text(&self.card_title_input), text(&self.card_description_input));
+                let Some(column) = self.board.columns.get_mut(self.column) else {
+                    return;
+                };
+                if title.is_empty() {
+                    return;
+                }
+                let at = self.new_at.min(column.cards.len());
+                column.cards.insert(
+                    at,
+                    Card {
+                        title,
+                        description: (!description.is_empty()).then_some(description),
+                        priority: None,
+                        tasks: Tasks::new(Vec::new()),
+                    },
+                );
+                self.card = at;
+            }
+            BoardTab::Columns => {
+                let title = text(&self.column_title_input);
+                if title.is_empty() {
+                    return;
+                }
+                let at = self.new_at.min(self.board.columns.len());
+                self.board.columns.insert(
+                    at,
+                    Column {
+                        title,
+                        color: None,
+                        cards: Vec::new(),
+                    },
+                );
+                self.column_scrolls.insert(at, ScrollHandle::new());
+                self.column = at;
+                self.card = 0;
+            }
+        }
+        self.board_scroll.scroll_to_item(self.column);
+        self.column_scrolls[self.column].scroll_to_item(self.card);
     }
 
     /// The input Edit mode starts in.
@@ -448,121 +547,102 @@ impl BoardView {
             rgb(ACCENT)
         };
         // On the Columns tab the cursor is on the whole column, not a card.
+        // New mode's card or column takes its place.
+        let adding = self.mode == Mode::New;
         let at_cursor = c == self.column;
         let on_cards = self.tab == BoardTab::Cards;
         let editing_column = !on_cards && at_cursor && self.mode == Mode::Edit;
         let selected_cards = (on_cards && at_cursor && self.mode == Mode::Visual)
             .then(|| self.selection());
         let selected = !on_cards && self.mode == Mode::Visual && self.selection().contains(&c);
-        let header = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_6()
-            .pt_5()
-            .pb_4()
-            .children(
-                column
-                    .color
-                    .map(|color| div().flex_none().size_2().rounded_full().bg(rgb(color))),
-            )
-            .child(column_title(
-                if editing_column {
-                    self.column_title_input.clone().into_any_element()
-                } else {
-                    column.title.clone().into_any_element()
-                },
-                editing_column,
-            ))
-            .child(
-                div()
-                    .flex_none()
-                    .text_sm()
-                    .text_color(rgb(text::MUTED))
-                    .child(column.cards.len().to_string()),
-            );
-        let cards = column.cards.iter().enumerate().map(|(i, item)| {
-            let at_card = on_cards && at_cursor && i == self.card;
-            let editing = at_card && self.mode == Mode::Edit;
-            let selected = selected_cards.as_ref().is_some_and(|cards| cards.contains(&i));
-            let description_focused = editing
-                && self.card_description_input.focus_handle(cx).is_focused(window);
-            let editors = editing.then(|| CardEditors {
-                title: &self.card_title_input,
-                description: &self.card_description_input,
-                description_focused,
-            });
-            card(item, editors)
-                .id(("card", i))
-                .border_color(if editing {
-                    // The fields' box has the accent instead.
-                    rgb(surface::BORDER_MUTED)
-                } else if at_card || selected {
-                    cursor_color
-                } else {
-                    transparent_black().into()
-                })
-                .when(selected, |d| {
-                    // Muted, as the cursor, while the workspace has the keys.
-                    if self.workspace_mode.is_some() {
-                        d.bg(rgba(selection::MUTED))
+        let adding_card = on_cards && at_cursor && adding;
+        let title = if editing_column {
+            column_title(self.column_title_input.clone().into_any_element(), Title::Edited)
+        } else {
+            column_title(column.title.clone().into_any_element(), Title::Shown)
+        };
+        let mut cards: Vec<_> = column
+            .cards
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let at_card = on_cards && at_cursor && i == self.card && !adding;
+                let editing = at_card && self.mode == Mode::Edit;
+                let selected = selected_cards.as_ref().is_some_and(|cards| cards.contains(&i));
+                let description_focused = editing
+                    && self.card_description_input.focus_handle(cx).is_focused(window);
+                let editors = editing.then(|| CardEditors {
+                    title: &self.card_title_input,
+                    description: &self.card_description_input,
+                    description_focused,
+                });
+                card(item, editors)
+                    .id(("card", i))
+                    .border_color(if editing {
+                        // The fields' box has the accent instead.
+                        rgb(surface::BORDER_MUTED)
+                    } else if at_card || selected {
+                        cursor_color
                     } else {
-                        d.bg(rgba(selection::BOARD_BG))
-                    }
-                })
-                // Clicks on the card being edited are for its inputs.
-                .when(!editing, |d| {
-                    d.cursor_pointer()
-                        .hover(|style| {
-                            if selected {
-                                style.bg(rgba(selection::BOARD_HOVER))
-                            } else {
-                                // White at 8%, from 6%.
-                                style.bg(rgba(0xffffff14))
-                            }
-                        })
-                        // A click leaves Visual mode, as in the task list.
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if this.mode == Mode::Visual {
-                                this.enter_mode(Mode::Normal, window, cx);
-                            }
-                            this.move_cursor(c, i, cx);
-                            this.open_card(cx);
-                        }))
-                })
-        });
+                        transparent_black().into()
+                    })
+                    .when(selected, |d| {
+                        // Muted, as the cursor, while the workspace has the keys.
+                        if self.workspace_mode.is_some() {
+                            d.bg(rgba(selection::MUTED))
+                        } else {
+                            d.bg(rgba(selection::BOARD_BG))
+                        }
+                    })
+                    // Clicks on the card being edited are for its inputs.
+                    // While one is added, a click only leaves New mode: the
+                    // card added can move this one along.
+                    .when(!editing && !adding, |d| {
+                        d.cursor_pointer()
+                            .hover(|style| {
+                                if selected {
+                                    style.bg(rgba(selection::BOARD_HOVER))
+                                } else {
+                                    // White at 8%, from 6%.
+                                    style.bg(rgba(0xffffff14))
+                                }
+                            })
+                            // A click leaves Visual mode, as in the task list.
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if this.mode == Mode::Visual {
+                                    this.enter_mode(Mode::Normal, window, cx);
+                                }
+                                this.move_cursor(c, i, cx);
+                                this.open_card(cx);
+                            }))
+                    })
+            })
+            .collect();
+        if adding_card {
+            let new = new_card(&self.card_title_input, &self.card_description_input)
+                .id("new-card")
+                // Keep focus in its inputs when clicking around them.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+            cards.insert(self.new_at.min(cards.len()), new);
+        }
         // Where a card would go, so the cursor has somewhere to be.
-        let empty = column.cards.is_empty().then(|| {
-            div()
-                .h_16()
-                .rounded_lg()
-                .border(BORDER_WIDTH)
-                .border_dashed()
-                .border_color(if on_cards && at_cursor {
-                    cursor_color
-                } else {
-                    match column.color {
-                        // Its color at 20%.
-                        Some(color) => rgba(color << 8 | 0x33),
-                        None => rgb(surface::BORDER),
-                    }
-                })
+        let empty = cards.is_empty().then(|| {
+            empty_slot(if on_cards && at_cursor {
+                cursor_color.into()
+            } else {
+                match column.color {
+                    // Its color at 20%.
+                    Some(color) => rgba(color << 8 | 0x33).into(),
+                    None => rgb(surface::BORDER).into(),
+                }
+            })
         });
 
-        div()
-            .id(("column", c))
-            .flex_none()
-            .w(COLUMN_WIDTH)
-            .max_h_full()
-            .flex()
-            .flex_col()
-            .rounded_2xl()
-            // Always there, so the cursor's doesn't shift the layout.
-            .border(BORDER_WIDTH)
+        column_frame(("column", c))
             .border_color(if editing_column {
                 // The title's box has the accent instead.
                 rgb(surface::BORDER_MUTED)
-            } else if (!on_cards && at_cursor) || selected {
+            } else if (!on_cards && at_cursor && !adding) || selected {
                 cursor_color
             } else {
                 transparent_black().into()
@@ -576,14 +656,17 @@ impl BoardView {
                 // White at 6%, as its cards.
                 None => rgba(0xffffff0f),
             })
-            // A click leaves Visual mode, as a card's does.
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if this.mode == Mode::Visual {
-                    this.enter_mode(Mode::Normal, window, cx);
-                }
-                this.move_cursor(c, this.card, cx)
-            }))
-            .child(header)
+            // A click leaves Visual mode, as a card's does; New mode's
+            // column can move this one along, as a card can a card.
+            .when(!adding, |d| {
+                d.on_click(cx.listener(move |this, _, window, cx| {
+                    if this.mode == Mode::Visual {
+                        this.enter_mode(Mode::Normal, window, cx);
+                    }
+                    this.move_cursor(c, this.card, cx)
+                }))
+            })
+            .child(column_header(column.color, title, Some(column.cards.len())))
             .child(
                 ScrollArea::new(("cards", c))
                     .track_scroll(&self.column_scrolls[c])
@@ -605,6 +688,65 @@ impl BoardView {
             )
             .into_any_element()
     }
+
+    /// A column not added yet, as the sidebar's new item: in New mode's
+    /// color, on the sunken background, its title typed where it'll show.
+    fn render_new_column(&self) -> AnyElement {
+        let title = column_title(self.column_title_input.clone().into_any_element(), Title::New);
+        column_frame("new-column")
+            .border_color(rgb(NEW_MODE))
+            .bg(rgb(surface::SUNKEN))
+            // Keep focus in its input when clicking around it.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .child(column_header(None, title, None))
+            // As an empty column's cards.
+            .child(div().px_4().pb_4().child(empty_slot(rgb(surface::BORDER).into())))
+            .into_any_element()
+    }
+}
+
+/// A column's box, around its header and cards. Its caller colors the
+/// border, which is always there, so the cursor's doesn't shift the layout.
+fn column_frame(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(COLUMN_WIDTH)
+        .max_h_full()
+        .flex()
+        .flex_col()
+        .rounded_2xl()
+        .border(BORDER_WIDTH)
+}
+
+/// Its color's dot, its title and how many cards it has.
+fn column_header(color: Option<u32>, title: Div, count: Option<usize>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_6()
+        .pt_5()
+        .pb_4()
+        .children(color.map(|color| div().flex_none().size_2().rounded_full().bg(rgb(color))))
+        .child(title)
+        .children(count.map(|count| {
+            div()
+                .flex_none()
+                .text_sm()
+                .text_color(rgb(text::MUTED))
+                .child(count.to_string())
+        }))
+}
+
+/// Where a card would go in an empty column, with a dashed `border`.
+fn empty_slot(border: Hsla) -> Div {
+    div()
+        .h_16()
+        .rounded_lg()
+        .border(BORDER_WIDTH)
+        .border_dashed()
+        .border_color(border)
 }
 
 /// Around the column title's text, inside its box's border.
@@ -613,12 +755,21 @@ const COLUMN_TITLE_PADDING_Y: Pixels = px(1.);
 /// The text input's: as wide as its text plus the cursor after it.
 const CURSOR_WIDTH: Pixels = px(2.);
 
-/// A column's title, in a box like a card's fields while it's edited. The box
-/// is there unseen otherwise, so editing shifts nothing; pulled out by its
-/// padding and border, so it doesn't push the dot and the count away. Too
-/// long for the column, it's cut short with an ellipsis, on one line as the
-/// input is, which scrolls instead.
-fn column_title(title: AnyElement, editing: bool) -> Div {
+/// How a column's title is shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Title {
+    Shown,
+    /// In an input, in a box like a card's fields.
+    Edited,
+    /// In an input, without the box, as a new card's fields are.
+    New,
+}
+
+/// A column's title. Its box is there unseen unless it's edited, so editing
+/// shifts nothing; pulled out by its padding and border, so it doesn't push
+/// the dot and the count away. Too long for the column, it's cut short with
+/// an ellipsis, on one line as the input is, which scrolls instead.
+fn column_title(title: AnyElement, how: Title) -> Div {
     div()
         // Lets it shrink below its text's width, to what the header leaves.
         .min_w_0()
@@ -630,17 +781,19 @@ fn column_title(title: AnyElement, editing: bool) -> Div {
         .border(BORDER_WIDTH)
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(text::PRIMARY))
-        .map(|d| {
-            if editing {
-                // The input is wider than the text by the cursor.
-                d.pr(COLUMN_TITLE_PADDING_X - CURSOR_WIDTH)
-                    .border_color(rgb(ACCENT))
-                    .bg(rgb(surface::SUNKEN))
-            } else {
-                d.pr(COLUMN_TITLE_PADDING_X)
-                    .border_color(transparent_black())
-                    .truncate()
-            }
+        .map(|d| match how {
+            Title::Shown => d
+                .pr(COLUMN_TITLE_PADDING_X)
+                .border_color(transparent_black())
+                .truncate(),
+            // The input is wider than the text by the cursor.
+            Title::Edited => d
+                .pr(COLUMN_TITLE_PADDING_X - CURSOR_WIDTH)
+                .border_color(rgb(ACCENT))
+                .bg(rgb(surface::SUNKEN)),
+            Title::New => d
+                .pr(COLUMN_TITLE_PADDING_X - CURSOR_WIDTH)
+                .border_color(transparent_black()),
         })
         .child(title)
 }
@@ -659,13 +812,16 @@ impl Render for BoardView {
             .text_xl()
             .font_weight(FontWeight::BOLD)
             .child(self.title.clone());
-        let columns: Vec<_> = self
+        let mut columns: Vec<_> = self
             .board
             .columns
             .iter()
             .enumerate()
             .map(|(c, column)| self.render_column(c, column, window, cx))
             .collect();
+        if self.mode == Mode::New && self.tab == BoardTab::Columns {
+            columns.insert(self.new_at.min(columns.len()), self.render_new_column());
+        }
 
         let card_count: usize = self.board.columns.iter().map(|column| column.cards.len()).sum();
         let column_count = self.board.columns.len();
@@ -728,6 +884,12 @@ impl Render for BoardView {
                 if this.mode == Mode::Edit {
                     this.first_field().update(cx, |input, cx| input.move_to(0, cx));
                 }
+            }))
+            .on_action(cx.listener(|this, _: &NewBelow, window, cx| {
+                this.new_item(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NewAbove, window, cx| {
+                this.new_item(true, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleVisual, window, cx| {
                 let mode = if this.mode == Mode::Visual {

@@ -45,7 +45,8 @@ fn bindings() -> Vec<KeyBinding> {
     const BOARD_NORMAL: &str = "Board && mode == normal";
     const BOARD_CARDS_NORMAL: &str = "Board && tab == cards && mode == normal";
     const BOARD_VISUAL: &str = "Board && mode == visual";
-    const BOARD_EDIT: &str = "Board && mode == edit";
+    // A card or column being edited, or added.
+    const BOARD_TYPING: &str = "Board && (mode == edit || mode == new)";
 
     vec![
         // A dialog keeps the keys till it's closed.
@@ -170,9 +171,11 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("i", Edit, Some(BOARD_NORMAL)),
         KeyBinding::new("a", Edit, Some(BOARD_NORMAL)),
         KeyBinding::new("shift-i", EditAtStart, Some(BOARD_NORMAL)),
-        KeyBinding::new("escape", Cancel, Some(BOARD_EDIT)),
-        KeyBinding::new("tab", NextCardField, Some(BOARD_EDIT)),
-        KeyBinding::new("shift-tab", PrevCardField, Some(BOARD_EDIT)),
+        KeyBinding::new("o", NewBelow, Some(BOARD_NORMAL)),
+        KeyBinding::new("shift-o", NewAbove, Some(BOARD_NORMAL)),
+        KeyBinding::new("escape", Cancel, Some(BOARD_TYPING)),
+        KeyBinding::new("tab", NextCardField, Some(BOARD_TYPING)),
+        KeyBinding::new("shift-tab", PrevCardField, Some(BOARD_TYPING)),
         KeyBinding::new(
             "ctrl-shift-j",
             MoveTaskDown,
@@ -225,6 +228,8 @@ mod tests {
     const BOARD_COLUMNS_VISUAL: &[&str] = &["Workspace", "Board tab=columns mode=visual"];
     /// A card's field being edited.
     const BOARD_EDIT: &[&str] = &["Workspace", "Board tab=cards mode=edit", "TextInput"];
+    /// A card being added.
+    const BOARD_NEW: &[&str] = &["Workspace", "Board tab=cards mode=new", "TextInput"];
 
     #[test]
     fn colon_opens_command_mode_unless_typing() {
@@ -317,6 +322,21 @@ mod tests {
         assert!(runs("ctrl-s", BOARD_EDIT, &ToggleSwitchMode));
         for key in ["i", "a", "shift-i", "j", "h", "space", "ctrl-shift-j", "ctrl-shift-l"] {
             assert!(action_for(key, BOARD_EDIT).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn o_adds_a_card_or_column_and_tab_goes_round_its_fields() {
+        assert!(runs("o", BOARD, &NewBelow));
+        assert!(runs("shift-o", BOARD, &NewAbove));
+        assert!(runs("o", BOARD_COLUMNS, &NewBelow));
+        assert!(runs("shift-o", BOARD_COLUMNS, &NewAbove));
+        assert!(action_for("o", BOARD_VISUAL).is_none());
+        assert!(runs("tab", BOARD_NEW, &NextCardField));
+        assert!(runs("shift-tab", BOARD_NEW, &PrevCardField));
+        assert!(runs("escape", BOARD_NEW, &Cancel));
+        for key in ["o", "i", "j", "d", "v", "space", "ctrl-shift-j"] {
+            assert!(action_for(key, BOARD_NEW).is_none(), "{key}");
         }
     }
 

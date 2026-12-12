@@ -1,9 +1,14 @@
 #![allow(dead_code, reason = "reusable component")]
 
+use std::cell::Cell;
+use std::panic::Location;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    PathBuilder, Pixels, Point, RenderOnce, StatefulInteractiveElement, Styled, Window, canvas,
-    deferred, div, point, prelude::FluentBuilder, px, relative, rgb,
+    AnyElement, App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId,
+    InteractiveElement, IntoElement, LayoutId, ParentElement, PathBuilder, Pixels, Point,
+    RenderOnce, StatefulInteractiveElement, Styled, Window, canvas, deferred, div, point,
+    prelude::FluentBuilder, px, relative, rgb,
 };
 
 use crate::theme::colors::text;
@@ -17,6 +22,9 @@ const TINT_BORDER: f32 = 0.45;
 const GAP_TO_ARROW_TIP: f32 = 4.;
 const GAP_WITHOUT_ARROW: f32 = 6.;
 const MAX_WIDTH: Pixels = px(240.);
+const CORNER_RADIUS: Pixels = px(6.);
+/// The least room it keeps from the edges it stays inside.
+const EDGE_MARGIN: Pixels = px(8.);
 /// Must match `border_2()` in `bubble`: gpui has no setter for any width.
 const BORDER_WIDTH: f32 = 2.;
 const ARROW_DEPTH: f32 = 6.;
@@ -66,6 +74,27 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
     })
 }
 
+/// An element's bounds, for tooltips to stay inside: add `track()` as a
+/// child of the element, and pass this to `Tooltip::container`.
+#[derive(Clone, Default)]
+pub struct TooltipContainer(Rc<Cell<Option<Bounds<Pixels>>>>);
+
+impl TooltipContainer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fills its parent, and records the parent's bounds each frame.
+    pub fn track(&self) -> impl IntoElement {
+        let bounds = self.0.clone();
+        canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+    }
+}
+
 #[derive(IntoElement)]
 pub struct Tooltip {
     id: ElementId,
@@ -74,6 +103,7 @@ pub struct Tooltip {
     open: bool,
     show_arrow: bool,
     theme: Theme,
+    container: Option<TooltipContainer>,
     /// The trigger: hovering these shows the tooltip.
     children: Vec<AnyElement>,
 }
@@ -87,6 +117,7 @@ impl Tooltip {
             open: false,
             show_arrow: true,
             theme: Theme::DEFAULT,
+            container: None,
             children: Vec::new(),
         }
     }
@@ -111,6 +142,15 @@ impl Tooltip {
     /// and text in it.
     pub fn color(mut self, color: u32) -> Self {
         self.theme = Theme::from_color(color);
+        self
+    }
+}
+
+impl Tooltip {
+    /// Keeps it inside `container` as well as the window, as far as its
+    /// arrow can still point at the trigger.
+    pub fn container(mut self, container: &TooltipContainer) -> Self {
+        self.container = Some(container.clone());
         self
     }
 }
@@ -148,7 +188,12 @@ impl RenderOnce for Tooltip {
                             .max_w(MAX_WIDTH)
                             // The arrow is positioned against the bubble.
                             .relative()
-                            .child(bubble(self.content, self.theme))
+                            .child(KeptInside {
+                                child: bubble(self.content, self.theme).into_any_element(),
+                                direction: self.direction,
+                                container: self.container,
+                                show_arrow: self.show_arrow,
+                            })
                             // After the bubble, so it's drawn over its border.
                             .when(self.show_arrow, |d| {
                                 d.child(arrow(self.direction, self.theme))
@@ -202,7 +247,7 @@ fn bubble(content: AnyElement, theme: Theme) -> Div {
         // The font sits high in its line: moved down 1px to look centered.
         .pt(px(5.))
         .pb(px(3.))
-        .rounded_md()
+        .rounded(CORNER_RADIUS)
         .border_2()
         .border_color(rgb(theme.border))
         .bg(rgb(theme.background))
@@ -210,6 +255,119 @@ fn bubble(content: AnyElement, theme: Theme) -> Div {
         .text_xs()
         .text_color(rgb(theme.text))
         .child(content)
+}
+
+/// The bubble, moved along its side of the trigger to stay inside the
+/// window and the container. The arrow isn't moved, so it still points at the
+/// trigger: the bubble moves only as far as the arrow stays on its straight
+/// edge.
+struct KeptInside {
+    child: AnyElement,
+    direction: TooltipDirection,
+    container: Option<TooltipContainer>,
+    show_arrow: bool,
+}
+
+impl IntoElement for KeptInside {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for KeptInside {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let window_bounds = Bounds::new(Point::default(), window.viewport_size());
+        let area = match self.container.as_ref().and_then(|c| c.0.get()) {
+            Some(container) => container.intersect(&window_bounds),
+            None => window_bounds,
+        };
+        let vertical = matches!(
+            self.direction,
+            TooltipDirection::Left | TooltipDirection::Right
+        );
+        let along = |p: Point<Pixels>| if vertical { p.y } else { p.x };
+        let length = if vertical {
+            bounds.size.height
+        } else {
+            bounds.size.width
+        };
+        let max_shift = if self.show_arrow {
+            (length / 2. - px(ARROW_BASE / 2.) - CORNER_RADIUS).max(px(0.))
+        } else {
+            Pixels::MAX
+        };
+        let shift = shift_into(
+            along(bounds.origin),
+            length,
+            along(area.origin) + EDGE_MARGIN,
+            along(area.bottom_right()) - EDGE_MARGIN,
+        )
+        .clamp(-max_shift, max_shift)
+        .round();
+        let offset = if vertical {
+            point(px(0.), shift)
+        } else {
+            point(shift, px(0.))
+        };
+        window.with_element_offset(offset, |window| self.child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+/// How far to move a span at `start`, `length` long, to lie between `min`
+/// and `max`; to start at `min` if it's too long to fit.
+fn shift_into(start: Pixels, length: Pixels, min: Pixels, max: Pixels) -> Pixels {
+    let end = start + length;
+    if start < min || length > max - min {
+        min - start
+    } else if end > max {
+        max - end
+    } else {
+        px(0.)
+    }
 }
 
 /// Reaches into the bubble's border, to cover it where they join.
@@ -312,6 +470,17 @@ fn paint_arrow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_into_moves_a_span_back_inside() {
+        let shift = |start: f32, length: f32| shift_into(px(start), px(length), px(0.), px(100.));
+        assert_eq!(shift(10., 50.), px(0.));
+        assert_eq!(shift(80., 50.), px(-30.));
+        assert_eq!(shift(-20., 50.), px(20.));
+        // Too long: it starts at the start, overflowing the end.
+        assert_eq!(shift(-20., 150.), px(20.));
+        assert_eq!(shift(30., 150.), px(-30.));
+    }
 
     #[test]
     fn mix_blends_each_channel() {

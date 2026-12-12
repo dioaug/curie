@@ -3,7 +3,8 @@ mod drag;
 mod keys;
 mod menus;
 mod selection;
-mod task_item;
+/// Also how a board card's tasks are drawn.
+pub mod task_item;
 
 use std::time::{Duration, Instant};
 
@@ -22,8 +23,8 @@ use crate::components::key_hint::key_hint;
 use crate::components::scroll_area::{ScrollArea, ScrollbarVisibility, scroll_y};
 use crate::components::text_input::{Edited, Submit, TextInput};
 use crate::layout::main_content::{
-    CONTENT_MAX_WIDTH, ROOT_PADDING, in_column, main_content, main_content_footer,
-    main_content_header, main_content_wrapper,
+    CONTENT_MAX_WIDTH, FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, in_column, main_content,
+    main_content_footer, main_content_header, main_content_wrapper,
 };
 use crate::layout::mode_badge::mode_badge;
 use crate::mode::{Mode, WorkspaceMode};
@@ -657,10 +658,11 @@ impl Render for TaskListView {
             );
         }
 
+        // The bands already have `ROOT_PADDING` at their sides.
         let header = div()
+            .px(WIDE_PADDING - ROOT_PADDING)
             .text_xl()
             .font_weight(FontWeight::BOLD)
-            .px_2()
             .child(self.title.clone());
 
         let empty_hint = div()
@@ -736,6 +738,7 @@ impl Render for TaskListView {
             }));
 
         let footer = div()
+            .px(FOOTER_PADDING - ROOT_PADDING)
             .flex()
             .items_center()
             .justify_between()
@@ -774,7 +777,11 @@ impl Render for TaskListView {
                     cx.notify();
                 }),
             )
-            .child(main_content_header(header, CONTENT_MAX_WIDTH))
+            // Its padding added, so it lines up with the rows.
+            .child(main_content_header(
+                header,
+                CONTENT_MAX_WIDTH + (WIDE_PADDING - ROOT_PADDING) * 2.,
+            ))
             .child(main_content(
                 // Spans the band, so the scrollbar is at the window's
                 // edge and the margins scroll the list too.
@@ -784,7 +791,7 @@ impl Render for TaskListView {
                     .reveal_scrollbar(self.moved_at)
                     .fade_edges(rgb(surface::BASE))
                     .flex_1()
-                    .px(ROOT_PADDING)
+                    .px(WIDE_PADDING)
                     .py_3()
                     // Not a flex column: there, a row's height is
                     // measured at the width it has before `in_column`

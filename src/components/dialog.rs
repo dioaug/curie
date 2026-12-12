@@ -18,6 +18,7 @@ pub struct Dialog {
     centered: bool,
     width: Pixels,
     max_height: Pixels,
+    height: Option<Pixels>,
 }
 
 impl Dialog {
@@ -28,6 +29,7 @@ impl Dialog {
             centered: false,
             width: px(480.),
             max_height: px(530.),
+            height: None,
         }
     }
 
@@ -56,12 +58,21 @@ impl Dialog {
         self.max_height = max_height;
         self
     }
+
+    /// The panel's, whatever its content: a shorter window squeezes it.
+    /// The content fills it with `flex_1`.
+    pub fn height(mut self, height: Pixels) -> Self {
+        self.height = Some(height);
+        self.max_height = self.max_height.max(height);
+        self
+    }
 }
 
 impl RenderOnce for Dialog {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let panel = div()
             .w_full()
+            .when_some(self.height, |d, height| d.h(height))
             .max_h_full()
             .flex()
             .flex_col()
@@ -70,7 +81,7 @@ impl RenderOnce for Dialog {
             // Black at 80%.
             .bg(rgba(0x000000cc))
             .shadow(vec![BoxShadow {
-                color: hsla(0., 0., 0., 0.7),
+                color: hsla(0., 0., 0., 0.95),
                 offset: point(px(0.), px(8.)),
                 blur_radius: px(20.),
                 spread_radius: px(-6.),
@@ -89,8 +100,8 @@ impl RenderOnce for Dialog {
             .bottom_0()
             .left_0()
             .right_0()
-            // Black at 20%, over the whole window.
-            .bg(rgba(0x00000033))
+            // Black at 40%, over the whole window.
+            .bg(rgba(0x00000066))
             // Keeps the pointer from what's under it.
             .occlude()
             .when_some(self.on_dismiss, |d, on_dismiss| {

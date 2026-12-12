@@ -18,12 +18,14 @@ use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::sidebar::{SidebarItem, sidebar};
 use crate::mode::WorkspaceMode;
+use crate::model::board::sample_board;
 use crate::model::command::{Run, sample_commands};
 use crate::model::task::{Tasks, sample_tasks};
 use command_palette::{CommandPalette, Dismiss, RunCommand};
 use entry::{Entry, EntryView};
 use test_dialog::TestDialog;
-use views::board::BoardView;
+use views::board::card_dialog::CardDialog;
+use views::board::{BoardView, ShowCard};
 use views::task_list::TaskListView;
 
 actions!(
@@ -72,6 +74,7 @@ impl Workspace {
         let command_focus = command_palette.focus_handle(cx);
         let title_editor = cx.new(|cx| TextInput::new("Title", cx).plain());
         let title_focus = title_editor.focus_handle(cx);
+        let board = cx.new(|cx| BoardView::new(sample_board(), cx));
         let entries = vec![
             Entry {
                 id: 0,
@@ -85,7 +88,7 @@ impl Workspace {
                 title: "Board".into(),
                 icon: PLACEHOLDER_ICON.into(),
                 color: None,
-                view: EntryView::Board(cx.new(BoardView::new)),
+                view: EntryView::Board(board.clone()),
             },
         ];
         for entry in &entries {
@@ -102,7 +105,8 @@ impl Workspace {
                     this.set_mode(None, window, cx);
                     match command.run {
                         Run::TestDialog => {
-                            let (title, content) = (command.value("title"), command.value("content"));
+                            let (title, content) =
+                                (command.value("title"), command.value("content"));
                             let view = cx.new(|cx| TestDialog::new(title, content, cx));
                             this.open_dialog(view, window, cx);
                         }
@@ -115,6 +119,15 @@ impl Workspace {
                 window,
                 |this, _, _: &Dismiss, window, cx| {
                     this.set_mode(None, window, cx);
+                },
+            ),
+            cx.subscribe_in(
+                &board,
+                window,
+                |this, board, card: &ShowCard, window, cx| {
+                    let (board, column, card) = (board.clone(), card.column, card.card);
+                    let dialog = cx.new(|cx| CardDialog::new(board, column, card, cx));
+                    this.open_dialog(dialog, window, cx);
                 },
             ),
             cx.subscribe_in(&title_editor, window, |this, _, _: &Submit, window, cx| {
@@ -181,9 +194,10 @@ impl Workspace {
         if self.mode.is_some() {
             self.set_mode(None, window, cx);
         }
-        let _subscription = cx.subscribe_in(&view, window, |this, _, _: &DismissEvent, window, cx| {
-            this.close_dialog(window, cx)
-        });
+        let _subscription =
+            cx.subscribe_in(&view, window, |this, _, _: &DismissEvent, window, cx| {
+                this.close_dialog(window, cx)
+            });
         window.focus(&view.focus_handle(cx));
         self.dialog = Some(OpenDialog {
             view: view.into(),
@@ -386,9 +400,8 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let command_area = Dialog::new(self.command_palette.clone()).on_dismiss(cx.listener(
-            |this, _, window, cx| this.set_mode(None, window, cx),
-        ));
+        let command_area = Dialog::new(self.command_palette.clone())
+            .on_dismiss(cx.listener(|this, _, window, cx| this.set_mode(None, window, cx)));
         let open_dialog = self.dialog.as_ref().map(|open| {
             div()
                 // Over the window, as the dialog it holds.
@@ -399,9 +412,9 @@ impl Render for Workspace {
                 .right_0()
                 .key_context("Dialog")
                 // Its view can take Esc first, e.g. to ask before closing.
-                .on_action(cx.listener(|this, _: &Cancel, window, cx| {
-                    this.close_dialog(window, cx)
-                }))
+                .on_action(
+                    cx.listener(|this, _: &Cancel, window, cx| this.close_dialog(window, cx)),
+                )
                 .child(open.view.clone())
         });
 

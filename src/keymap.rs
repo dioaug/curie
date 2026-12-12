@@ -12,8 +12,11 @@ use crate::actions::{
 use crate::workspace::command_palette::{
     Back, Confirm, CopyAll, CutAll, DeleteSelection, ExtendEnd, ExtendHome, ExtendLeft,
     ExtendRight, ExtendWordLeft, ExtendWordRight, MoveEnd, MoveHome, MoveLeft, MoveRight,
-    MoveWordLeft, MoveWordRight, NextField, PrevField, PasteOver, SelectAll, SelectNext,
+    MoveWordLeft, MoveWordRight, NextField, PasteOver, PrevField, SelectAll, SelectNext,
     SelectPrev,
+};
+use crate::workspace::views::board::{
+    MoveCardDown, MoveCardLeft, MoveCardRight, MoveCardUp, NextColumn, OpenCard, PrevColumn,
 };
 use crate::workspace::views::task_list::{
     Delete, MoveTaskDown, MoveTaskUp, NextFilter, PrevFilter, ToggleDone, ToggleVisual,
@@ -32,6 +35,7 @@ fn bindings() -> Vec<KeyBinding> {
     const PALETTE_FIELD: &str = "CommandPalette > TextInput";
     // The palette itself has the keys only with a selection across fields.
     const PALETTE: &str = "CommandPalette && !TextInput";
+    const BOARD: &str = "Board";
 
     vec![
         // A dialog keeps the keys till it's closed.
@@ -126,7 +130,28 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("space", ToggleDone, Some(TASK_LIST)),
         KeyBinding::new("enter", ToggleDone, Some(TASK_LIST)),
         KeyBinding::new("d", Delete, Some(TASK_LIST)),
-        KeyBinding::new("ctrl-shift-j", MoveTaskDown, Some("TaskList && mode != edit")),
+        KeyBinding::new("j", MoveDown, Some(BOARD)),
+        KeyBinding::new("down", MoveDown, Some(BOARD)),
+        KeyBinding::new("ctrl-j", MoveDown, Some(BOARD)),
+        KeyBinding::new("k", MoveUp, Some(BOARD)),
+        KeyBinding::new("up", MoveUp, Some(BOARD)),
+        KeyBinding::new("ctrl-k", MoveUp, Some(BOARD)),
+        KeyBinding::new("g", MoveToTop, Some(BOARD)),
+        KeyBinding::new("shift-g", MoveToBottom, Some(BOARD)),
+        KeyBinding::new("h", PrevColumn, Some(BOARD)),
+        KeyBinding::new("left", PrevColumn, Some(BOARD)),
+        KeyBinding::new("l", NextColumn, Some(BOARD)),
+        KeyBinding::new("right", NextColumn, Some(BOARD)),
+        KeyBinding::new("ctrl-shift-j", MoveCardDown, Some(BOARD)),
+        KeyBinding::new("ctrl-shift-k", MoveCardUp, Some(BOARD)),
+        KeyBinding::new("ctrl-shift-h", MoveCardLeft, Some(BOARD)),
+        KeyBinding::new("ctrl-shift-l", MoveCardRight, Some(BOARD)),
+        KeyBinding::new("space", OpenCard, Some(BOARD)),
+        KeyBinding::new(
+            "ctrl-shift-j",
+            MoveTaskDown,
+            Some("TaskList && mode != edit"),
+        ),
         KeyBinding::new("ctrl-shift-k", MoveTaskUp, Some("TaskList && mode != edit")),
     ]
 }
@@ -212,7 +237,25 @@ mod tests {
         assert!(runs("j", NORMAL, &MoveDown));
         assert!(runs("j", VISUAL, &MoveDown));
         assert!(runs("j", SWITCH, &MoveDown));
-        assert!(action_for("j", BOARD).is_none());
+        assert!(runs("j", BOARD, &MoveDown));
+    }
+
+    #[test]
+    fn the_board_moves_through_cards_and_columns() {
+        assert!(runs("k", BOARD, &MoveUp));
+        assert!(runs("ctrl-j", BOARD, &MoveDown));
+        assert!(runs("h", BOARD, &PrevColumn));
+        assert!(runs("l", BOARD, &NextColumn));
+        assert!(runs("ctrl-shift-j", BOARD, &MoveCardDown));
+        assert!(runs("ctrl-shift-k", BOARD, &MoveCardUp));
+        assert!(runs("ctrl-shift-h", BOARD, &MoveCardLeft));
+        assert!(runs("ctrl-shift-l", BOARD, &MoveCardRight));
+        assert!(runs("space", BOARD, &OpenCard));
+        // A dialog over the board keeps the keys.
+        let dialog = &["Workspace", "Dialog"];
+        for key in ["j", "l", "space", "ctrl-shift-l"] {
+            assert!(action_for(key, dialog).is_none(), "{key}");
+        }
     }
 
     #[test]

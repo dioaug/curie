@@ -19,6 +19,12 @@ pub mod text {
     pub const MUTED: u32 = 0x7a7a7a;
 }
 
+pub mod priority {
+    pub const LOW: u32 = 0x61afef;
+    pub const MEDIUM: u32 = 0xe5c07b;
+    pub const HIGH: u32 = 0xe06c75;
+}
+
 pub const NORMAL_MODE: u32 = surface::RAISED1;
 pub const EDIT_MODE: u32 = ACCENT;
 pub const VISUAL_MODE: u32 = 0xc678dd;

@@ -1,6 +1,11 @@
 use gpui::{Div, IntoElement, ParentElement, Pixels, Styled, div, px};
 
 pub const ROOT_PADDING: Pixels = px(16.);
+/// At every view's sides, roomier than `ROOT_PADDING`; the titles line up
+/// with it.
+pub const WIDE_PADDING: Pixels = px(40.);
+/// At every view's footer's sides.
+pub const FOOTER_PADDING: Pixels = px(24.);
 
 const HEADER_HEIGHT: Pixels = px(58.);
 const FOOTER_HEIGHT: Pixels = px(50.);

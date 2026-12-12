@@ -13,7 +13,10 @@ impl Filter {
 
     /// The next one along `ALL`, as the tabs show them; the last stays.
     pub fn step(self, forward: bool) -> Filter {
-        let i = Self::ALL.iter().position(|&filter| filter == self).unwrap_or(0);
+        let i = Self::ALL
+            .iter()
+            .position(|&filter| filter == self)
+            .unwrap_or(0);
         let i = if forward {
             (i + 1).min(Self::ALL.len() - 1)
         } else {
@@ -83,6 +86,10 @@ impl Tasks {
 
     pub fn is_empty(&self) -> bool {
         self.tasks.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.iter()
     }
 
     pub fn get_mut(&mut self, index: usize) -> Option<&mut Task> {

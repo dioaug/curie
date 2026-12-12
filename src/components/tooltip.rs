@@ -11,6 +11,7 @@ use gpui::{
     prelude::FluentBuilder, px, relative, rgb,
 };
 
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::text;
 
 const BACKGROUND: u32 = 0x202020;
@@ -25,8 +26,6 @@ const MAX_WIDTH: Pixels = px(240.);
 const CORNER_RADIUS: Pixels = px(6.);
 /// The least room it keeps from the edges it stays inside.
 const EDGE_MARGIN: Pixels = px(8.);
-/// Must match `border_2()` in `bubble`: gpui has no setter for any width.
-const BORDER_WIDTH: f32 = 2.;
 const ARROW_DEPTH: f32 = 6.;
 /// Twice the depth, so the sides are at 45°, which `paint_arrow` relies on.
 const ARROW_BASE: f32 = ARROW_DEPTH * 2.;
@@ -248,7 +247,7 @@ fn bubble(content: AnyElement, theme: Theme) -> Div {
         .pt(px(5.))
         .pb(px(3.))
         .rounded(CORNER_RADIUS)
-        .border_2()
+        .border(BORDER_WIDTH)
         .border_color(rgb(theme.border))
         .bg(rgb(theme.background))
         .shadow_md()
@@ -372,7 +371,7 @@ fn shift_into(start: Pixels, length: Pixels, min: Pixels, max: Pixels) -> Pixels
 
 /// Reaches into the bubble's border, to cover it where they join.
 fn arrow(direction: TooltipDirection, theme: Theme) -> impl IntoElement {
-    let (across, along) = (px(ARROW_BASE), px(ARROW_DEPTH + BORDER_WIDTH));
+    let (across, along) = (px(ARROW_BASE), px(ARROW_DEPTH) + BORDER_WIDTH);
     let outside = px(-ARROW_DEPTH);
     let centered = |d: Div| match direction {
         TooltipDirection::Top | TooltipDirection::Bottom => d
@@ -410,7 +409,8 @@ fn paint_arrow(
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) {
-    let length = ARROW_DEPTH + BORDER_WIDTH;
+    let border = f32::from(BORDER_WIDTH);
+    let length = ARROW_DEPTH + border;
     // Points are worked out for an arrow pointing up: `x` across its base,
     // `y` from its tip toward the bubble. Then turned to point at the trigger.
     let place = |x: f32, y: f32| -> Point<Pixels> {
@@ -436,7 +436,7 @@ fn paint_arrow(
     // The border's inner edge: the outline moved toward the bubble far
     // enough that a 45° side is a border's width away. With 45° sides, a
     // triangle is as wide on each side of the center as it is deep.
-    let inner_tip = BORDER_WIDTH * std::f32::consts::SQRT_2;
+    let inner_tip = border * std::f32::consts::SQRT_2;
     let inner_at_base = ARROW_DEPTH - inner_tip;
     let inner_at_bubble = length - inner_tip;
 

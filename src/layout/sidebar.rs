@@ -9,6 +9,7 @@ use gpui::{
 use super::main_content::ROOT_PADDING;
 use crate::components::checkbox::pending_square;
 use crate::components::tooltip::{Tooltip, TooltipDirection};
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, NEW_MODE, selection, surface, text};
 
 const SIDEBAR_WIDTH: Pixels = px(320.);
@@ -40,7 +41,7 @@ pub fn sidebar_width(compact: bool) -> Pixels {
 
 /// A compact nav button is square: its icon box, padding and border.
 fn compact_button_size() -> Pixels {
-    ICON_BOX + PADDING * 2. + px(2.) * 2.
+    ICON_BOX + PADDING * 2. + BORDER_WIDTH * 2.
 }
 
 /// `selected` is the open item. `cursor` is the item Switch mode's keys
@@ -227,7 +228,7 @@ impl RenderOnce for NavButton {
             })
             .rounded_xl()
             // Always there, so the selected border doesn't shift the layout.
-            .border_2()
+            .border(BORDER_WIDTH)
             .text_sm()
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(text_color))

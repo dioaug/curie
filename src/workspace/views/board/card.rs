@@ -5,14 +5,13 @@ use gpui::{
 
 use crate::components::text_input::TextInput;
 use crate::model::board::{Card, Priority};
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, priority, surface, text};
 
 /// Around each field's text, inside the box's border.
 const FIELD_PADDING_X: Pixels = px(8.);
 const TITLE_PADDING_Y: Pixels = px(1.);
 const DESCRIPTION_PADDING_Y: Pixels = px(2.);
-/// As `border_2`.
-const FIELD_BORDER: Pixels = px(2.);
 
 /// The text inputs that take the place of a card's title and description
 /// while it's edited.
@@ -50,7 +49,7 @@ pub fn card(card: &Card, editors: Option<CardEditors>) -> Div {
         .p_5()
         .rounded_lg()
         // Always there, so the cursor's doesn't shift the layout.
-        .border_2()
+        .border(BORDER_WIDTH)
         .border_color(transparent_black())
         // Translucent white, as a ghost button's: it lightens its column,
         // whatever its color, by the same amount. 6%, as one pressed.
@@ -94,10 +93,10 @@ fn fields(
     };
     let field = |padding_y: Pixels, which: Focus| {
         div()
-            .mx(-(FIELD_PADDING_X + FIELD_BORDER))
+            .mx(-(FIELD_PADDING_X + BORDER_WIDTH))
             .px(FIELD_PADDING_X)
             .py(padding_y)
-            .border_2()
+            .border(BORDER_WIDTH)
             .border_color(border(which))
             .when(editing, |d| d.bg(rgb(surface::SUNKEN)))
     };
@@ -109,8 +108,8 @@ fn fields(
     div()
         .flex()
         .flex_col()
-        .mt(-(TITLE_PADDING_Y + FIELD_BORDER))
-        .mb(-(bottom_padding + FIELD_BORDER))
+        .mt(-(TITLE_PADDING_Y + BORDER_WIDTH))
+        .mb(-(bottom_padding + BORDER_WIDTH))
         .child(
             field(TITLE_PADDING_Y, Focus::Title)
                 .map(|d| {
@@ -129,8 +128,8 @@ fn fields(
                 // The edge between the boxes, as wide as both.
                 .child(
                     div()
-                        .mx(-(FIELD_PADDING_X + FIELD_BORDER))
-                        .h(FIELD_BORDER)
+                        .mx(-(FIELD_PADDING_X + BORDER_WIDTH))
+                        .h(BORDER_WIDTH)
                         .when(editing, |d| d.bg(rgb(ACCENT))),
                 )
                 .child(

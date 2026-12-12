@@ -8,6 +8,7 @@ use super::card::{description, priority_badge};
 use crate::components::checkbox::checkbox;
 use crate::components::dialog::Dialog;
 use crate::components::scroll_area::ScrollArea;
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{surface, text};
 use crate::workspace::views::task_list::task_item::{task_item, task_text};
 
@@ -57,7 +58,7 @@ impl Render for CardDialog {
             .flex_col()
             .p_5()
             .rounded_lg()
-            .border_2()
+            .border(BORDER_WIDTH)
             // As the command palette's list.
             .border_color(rgb(surface::BORDER))
             .bg(rgb(surface::RAISED1))

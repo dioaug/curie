@@ -5,6 +5,7 @@ use gpui::{
 
 use crate::components::scroll_area::ScrollArea;
 use crate::model::command::{Arg, ArgKind, Command};
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{surface, text};
 
 /// For showing a command's arguments while it's hovered.
@@ -25,7 +26,7 @@ pub fn list_box(scroll: &ScrollHandle, rows: Vec<AnyElement>) -> Div {
         .overflow_hidden()
         // Joined to the input above it.
         .rounded_b_lg()
-        .border_2()
+        .border(BORDER_WIDTH)
         // As the dropdown menu's.
         .border_color(rgb(surface::BORDER))
         .bg(rgb(surface::RAISED1))

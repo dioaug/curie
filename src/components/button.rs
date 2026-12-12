@@ -6,6 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, DANGER, surface, text};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -230,7 +231,7 @@ impl ButtonBase {
             .items_center()
             .justify_center()
             .rounded_md()
-            .border_2()
+            .border(BORDER_WIDTH)
             .border_color(colors.border)
             .bg(if self.selected {
                 colors.hover

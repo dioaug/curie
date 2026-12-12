@@ -21,6 +21,7 @@ use crate::layout::mode_badge::mode_badge;
 use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::board::{Board, Card, Column};
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, surface, text};
 use card::{CardEditors, card};
 
@@ -419,7 +420,7 @@ impl BoardView {
             div()
                 .h_16()
                 .rounded_lg()
-                .border_2()
+                .border(BORDER_WIDTH)
                 .border_dashed()
                 .border_color(if on_cards && at_cursor {
                     cursor_color
@@ -441,7 +442,7 @@ impl BoardView {
             .flex_col()
             .rounded_2xl()
             // Always there, so the cursor's doesn't shift the layout.
-            .border_2()
+            .border(BORDER_WIDTH)
             .border_color(if editing_column {
                 // The title's box has the accent instead.
                 rgb(surface::BORDER_MUTED)
@@ -461,6 +462,12 @@ impl BoardView {
             .child(
                 ScrollArea::new(("cards", c))
                     .track_scroll(&self.column_scrolls[c])
+                    // Not left to stretch: taffy also lays the column out at
+                    // its min-content width, ignoring its own, and the cards
+                    // measured that narrow are a word a line. gpui's text
+                    // keeps that height for later measures, which can then
+                    // stretch the column to the board's height.
+                    .w(COLUMN_WIDTH - BORDER_WIDTH * 2.)
                     .min_h_0()
                     .flex()
                     .flex_col()
@@ -478,8 +485,6 @@ impl BoardView {
 /// Around the column title's text, inside its box's border.
 const COLUMN_TITLE_PADDING_X: Pixels = px(4.);
 const COLUMN_TITLE_PADDING_Y: Pixels = px(1.);
-/// As `border_2`.
-const COLUMN_TITLE_BORDER: Pixels = px(2.);
 /// The text input's: as wide as its text plus the cursor after it.
 const CURSOR_WIDTH: Pixels = px(2.);
 
@@ -492,12 +497,12 @@ fn column_title(title: AnyElement, editing: bool) -> Div {
     div()
         // Lets it shrink below its text's width, to what the header leaves.
         .min_w_0()
-        .mx(-(COLUMN_TITLE_PADDING_X + COLUMN_TITLE_BORDER))
-        .my(-(COLUMN_TITLE_PADDING_Y + COLUMN_TITLE_BORDER))
+        .mx(-(COLUMN_TITLE_PADDING_X + BORDER_WIDTH))
+        .my(-(COLUMN_TITLE_PADDING_Y + BORDER_WIDTH))
         .pl(COLUMN_TITLE_PADDING_X)
         .py(COLUMN_TITLE_PADDING_Y)
         .rounded_lg()
-        .border_2()
+        .border(BORDER_WIDTH)
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(text::PRIMARY))
         .map(|d| {

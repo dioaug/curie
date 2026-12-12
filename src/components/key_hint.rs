@@ -1,5 +1,6 @@
 use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
 
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{surface, text};
 
 pub fn key_hint(key: &'static str) -> impl IntoElement {
@@ -12,7 +13,7 @@ pub fn key_hint(key: &'static str) -> impl IntoElement {
         .justify_center()
         .pt(px(2.))
         .rounded_md()
-        .border_2()
+        .border(BORDER_WIDTH)
         .font_weight(FontWeight::BOLD)
         .border_color(rgb(surface::BORDER))
         .bg(rgb(surface::RAISED1))

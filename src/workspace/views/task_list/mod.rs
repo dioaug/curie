@@ -30,6 +30,7 @@ use crate::layout::mode_badge::mode_badge;
 use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::task::{Filter, Task, Tasks};
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{self, ACCENT, surface, text};
 use box_select::{BoxSelect, box_select_listeners};
 use drag::{Drag, DraggedTask, NoDragPreview};
@@ -673,7 +674,7 @@ impl Render for TaskListView {
             // doesn't shift anything.
             .px_2()
             .py_1()
-            .border_2()
+            .border(BORDER_WIDTH)
             .border_color(transparent_black())
             .text_color(rgb(text::MUTED))
             .map(|d| {

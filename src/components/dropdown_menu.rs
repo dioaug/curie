@@ -9,6 +9,7 @@ use gpui::{
     RenderOnce, Styled, Window, div, px, rgb,
 };
 
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::surface;
 
 const PADDING: gpui::Pixels = px(4.);
@@ -51,7 +52,7 @@ impl RenderOnce for DropdownMenu {
             .flex()
             .flex_col()
             .rounded_lg()
-            .border_2()
+            .border(BORDER_WIDTH)
             .border_color(rgb(surface::BORDER))
             .bg(rgb(surface::RAISED1))
             .shadow_lg()

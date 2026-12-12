@@ -5,6 +5,7 @@ use gpui::{
 
 use crate::components::checkbox::{checkbox, pending_checkbox};
 use crate::model::task::Task;
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, surface, text};
 
 /// The row every task is drawn with: a checkbox, then the body, which takes
@@ -18,7 +19,7 @@ pub fn task_item(checkbox: impl IntoElement, body: impl IntoElement) -> Div {
         .px_2()
         .py_1()
         // Always there, so a colored border doesn't shift the layout.
-        .border_2()
+        .border(BORDER_WIDTH)
         .border_color(transparent_black())
         .rounded_lg()
         .child(checkbox)
@@ -89,7 +90,7 @@ pub fn group_drag_preview<'a>(tasks: impl Iterator<Item = &'a Task>, line_height
                 .left_0()
                 .right_0()
                 .rounded_lg()
-                .border_2()
+                .border(BORDER_WIDTH)
                 .border_color(rgb(ACCENT)),
         )
 }

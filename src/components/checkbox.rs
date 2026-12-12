@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use crate::assets::CHECK_ICON;
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{self, ACCENT, surface};
 
 /// How long the checkmark takes to draw itself.
@@ -35,7 +36,7 @@ pub fn checkbox(done: bool, animate: bool, muted: bool, line_height: Pixels) -> 
             }))
             .child(check_mark(animate))
         } else {
-            d.border_2().border_color(rgb(surface::BORDER_STRONG))
+            d.border(BORDER_WIDTH).border_color(rgb(surface::BORDER_STRONG))
         }
     });
     if !(done && animate) {
@@ -75,7 +76,7 @@ pub fn pending_checkbox(line_height: Pixels) -> impl IntoElement {
     line_box(
         line_height,
         check_box()
-            .border_2()
+            .border(BORDER_WIDTH)
             .border_color(rgba(surface::BORDER_STRONG << 8 | 0x66))
             .child(pending_square(px(10.))),
     )

@@ -14,6 +14,8 @@ use gpui::{
 };
 use unicode_segmentation::*;
 
+use crate::theme::BORDER_WIDTH;
+
 const CONTEXT: &str = "TextInput";
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const CURSOR_WIDTH: Pixels = px(2.);
@@ -1150,7 +1152,7 @@ impl Render for TextInput {
                 d.px_3()
                     .py_2()
                     .rounded_lg()
-                    .border_2()
+                    .border(BORDER_WIDTH)
                     .border_color(rgb(crate::theme::colors::ACCENT))
                     .bg(rgb(crate::theme::colors::surface::RAISED1))
             })

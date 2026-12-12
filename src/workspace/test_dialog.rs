@@ -5,6 +5,7 @@ use gpui::{
 
 use super::command_list::primary;
 use crate::components::dialog::Dialog;
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{surface, text};
 
 /// What `:dialog test` opens, to try dialogs out with.
@@ -44,7 +45,7 @@ impl Render for TestDialog {
             .px_3()
             .py_2()
             .rounded_lg()
-            .border_2()
+            .border(BORDER_WIDTH)
             // As the command palette's list.
             .border_color(rgb(surface::BORDER))
             .bg(rgb(surface::RAISED1))

@@ -13,6 +13,7 @@ use crate::components::text_input::{
     previous_word_start,
 };
 use crate::model::command::{Arg, Command, Run, parse, parse_args, search};
+use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, DANGER, surface, text};
 
 actions!(
@@ -1564,7 +1565,7 @@ impl Render for CommandPalette {
                             d.rounded_lg()
                         }
                     })
-                    .border_2()
+                    .border(BORDER_WIDTH)
                     .border_color(rgb(ACCENT))
                     .bg(rgb(surface::BASE))
                     .cursor_text()

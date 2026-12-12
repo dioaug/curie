@@ -160,9 +160,9 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-j", MoveColumnRight, Some(BOARD_COLUMNS)),
         KeyBinding::new("tab", NextTab, Some(BOARD)),
         KeyBinding::new("shift-tab", PrevTab, Some(BOARD)),
-        KeyBinding::new("i", Edit, Some(BOARD_CARDS)),
-        KeyBinding::new("a", Edit, Some(BOARD_CARDS)),
-        KeyBinding::new("shift-i", EditAtStart, Some(BOARD_CARDS)),
+        KeyBinding::new("i", Edit, Some(BOARD)),
+        KeyBinding::new("a", Edit, Some(BOARD)),
+        KeyBinding::new("shift-i", EditAtStart, Some(BOARD)),
         KeyBinding::new("escape", Cancel, Some(BOARD_EDIT)),
         KeyBinding::new("tab", NextCardField, Some(BOARD_EDIT)),
         KeyBinding::new("shift-tab", PrevCardField, Some(BOARD_EDIT)),
@@ -295,11 +295,13 @@ mod tests {
     }
 
     #[test]
-    fn i_edits_a_card_and_tab_goes_round_its_fields() {
+    fn i_edits_a_card_or_column_and_tab_goes_round_the_fields() {
         assert!(runs("i", BOARD, &Edit));
         assert!(runs("a", BOARD, &Edit));
         assert!(runs("shift-i", BOARD, &EditAtStart));
-        assert!(action_for("i", BOARD_COLUMNS).is_none());
+        assert!(runs("i", BOARD_COLUMNS, &Edit));
+        assert!(runs("a", BOARD_COLUMNS, &Edit));
+        assert!(runs("shift-i", BOARD_COLUMNS, &EditAtStart));
         assert!(runs("tab", BOARD_EDIT, &NextCardField));
         assert!(runs("shift-tab", BOARD_EDIT, &PrevCardField));
         assert!(runs("escape", BOARD_EDIT, &Cancel));

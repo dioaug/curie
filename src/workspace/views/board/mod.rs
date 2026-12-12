@@ -2,7 +2,7 @@ mod card;
 pub mod card_dialog;
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, InteractiveElement, IntoElement, KeyContext, ParentElement, Pixels, Render,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions,
     div, prelude::FluentBuilder, px, rgb, rgba, transparent_black,
@@ -118,8 +118,9 @@ pub struct BoardView {
     tab: BoardTab,
     /// Normal, or Edit while the cursor's card is edited.
     mode: Mode,
-    title_input: Entity<TextInput>,
-    description_input: Entity<TextInput>,
+    card_title_input: Entity<TextInput>,
+    card_description_input: Entity<TextInput>,
+    column_title_input: Entity<TextInput>,
     /// Sideways, through the columns.
     board_scroll: ScrollHandle,
     /// Each column's, down through its cards.
@@ -131,14 +132,20 @@ impl BoardView {
     pub fn new(board: Board, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let column_scrolls = board.columns.iter().map(|_| ScrollHandle::new()).collect();
         let focus_handle = cx.focus_handle();
-        let title_input = cx.new(|cx| TextInput::new("Title", cx).plain().wrap());
-        let description_input = cx.new(|cx| TextInput::new("Description", cx).plain().wrap());
+        let card_title_input = cx.new(|cx| TextInput::new("Title", cx).plain().wrap());
+        let card_description_input = cx.new(|cx| TextInput::new("Description", cx).plain().wrap());
+        // As wide as its text, as the title it stands in for: the column's
+        // count stays just after it.
+        let column_title_input = cx.new(|cx| TextInput::new("Title", cx).plain().fit_width());
         let _subscriptions = vec![
             // Enter in either saves and goes back to Normal.
-            cx.subscribe_in(&title_input, window, |this, _, _: &Submit, window, cx| {
+            cx.subscribe_in(&card_title_input, window, |this, _, _: &Submit, window, cx| {
                 this.enter_mode(Mode::Normal, window, cx)
             }),
-            cx.subscribe_in(&description_input, window, |this, _, _: &Submit, window, cx| {
+            cx.subscribe_in(&card_description_input, window, |this, _, _: &Submit, window, cx| {
+                this.enter_mode(Mode::Normal, window, cx)
+            }),
+            cx.subscribe_in(&column_title_input, window, |this, _, _: &Submit, window, cx| {
                 this.enter_mode(Mode::Normal, window, cx)
             }),
             // Clicking outside the inputs leaves Edit mode, keeping the edit,
@@ -159,8 +166,9 @@ impl BoardView {
             card: 0,
             tab: BoardTab::Cards,
             mode: Mode::Normal,
-            title_input,
-            description_input,
+            card_title_input,
+            card_description_input,
+            column_title_input,
             board_scroll: ScrollHandle::new(),
             column_scrolls,
             _subscriptions,
@@ -223,25 +231,36 @@ impl BoardView {
         }
     }
 
-    /// Edit mode edits the cursor's card, on the Cards tab.
+    /// Edit mode edits the cursor's card on the Cards tab, and its column's
+    /// title on the Columns tab.
     fn enter_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         // Leaving Edit mode, by any route, keeps the edit (like Vim).
         if mode != Mode::Edit {
             self.save_edit(cx);
         }
         if mode == Mode::Edit {
-            let Some(card) = self.card(self.column, self.card) else {
-                return;
-            };
-            if self.tab != BoardTab::Cards {
-                return;
+            match self.tab {
+                BoardTab::Cards => {
+                    let Some(card) = self.card(self.column, self.card) else {
+                        return;
+                    };
+                    let (title, description) = (card.title.clone(), card.description.clone());
+                    self.card_title_input
+                        .update(cx, |input, cx| input.set_text(title, cx));
+                    self.card_description_input.update(cx, |input, cx| {
+                        input.set_text(description.unwrap_or_default(), cx)
+                    });
+                }
+                BoardTab::Columns => {
+                    let Some(column) = self.board.columns.get(self.column) else {
+                        return;
+                    };
+                    let title = column.title.clone();
+                    self.column_title_input
+                        .update(cx, |input, cx| input.set_text(title, cx));
+                }
             }
-            let (title, description) = (card.title.clone(), card.description.clone());
-            self.title_input
-                .update(cx, |input, cx| input.set_text(title, cx));
-            self.description_input
-                .update(cx, |input, cx| input.set_text(description.unwrap_or_default(), cx));
-            window.focus(&self.title_input.focus_handle(cx));
+            window.focus(&self.first_field().focus_handle(cx));
         } else {
             window.focus(&self.focus_handle);
         }
@@ -257,14 +276,31 @@ impl BoardView {
         }
     }
 
-    /// Emptying the title keeps the old one, as a task's text; emptying the
+    /// The input Edit mode starts in.
+    fn first_field(&self) -> &Entity<TextInput> {
+        match self.tab {
+            BoardTab::Cards => &self.card_title_input,
+            BoardTab::Columns => &self.column_title_input,
+        }
+    }
+
+    /// Emptying a title keeps the old one, as a task's text; emptying the
     /// description removes it.
     fn save_edit(&mut self, cx: &App) {
         if self.mode != Mode::Edit {
             return;
         }
-        let title = self.title_input.read(cx).text().trim().to_owned();
-        let description = self.description_input.read(cx).text().trim().to_owned();
+        if self.tab == BoardTab::Columns {
+            let title = self.column_title_input.read(cx).text().trim().to_owned();
+            if let Some(column) = self.board.columns.get_mut(self.column)
+                && !title.is_empty()
+            {
+                column.title = title;
+            }
+            return;
+        }
+        let title = self.card_title_input.read(cx).text().trim().to_owned();
+        let description = self.card_description_input.read(cx).text().trim().to_owned();
         let (column, card) = (self.column, self.card);
         let Some(card) = self
             .board
@@ -280,15 +316,19 @@ impl BoardView {
         card.description = (!description.is_empty()).then_some(description);
     }
 
+    /// A column has only its title to edit.
     fn step_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let current = if self.description_input.focus_handle(cx).is_focused(window) {
+        if self.tab != BoardTab::Cards {
+            return;
+        }
+        let current = if self.card_description_input.focus_handle(cx).is_focused(window) {
             CardField::Description
         } else {
             CardField::Title
         };
         let input = match current.step(forward) {
-            CardField::Title => &self.title_input,
-            CardField::Description => &self.description_input,
+            CardField::Title => &self.card_title_input,
+            CardField::Description => &self.card_description_input,
         };
         window.focus(&input.focus_handle(cx));
     }
@@ -315,6 +355,7 @@ impl BoardView {
         // On the Columns tab the cursor is on the whole column, not a card.
         let at_cursor = c == self.column;
         let on_cards = self.tab == BoardTab::Cards;
+        let editing_column = !on_cards && at_cursor && self.mode == Mode::Edit;
         let header = div()
             .flex()
             .items_center()
@@ -325,16 +366,19 @@ impl BoardView {
             .children(
                 column
                     .color
-                    .map(|color| div().size_2().rounded_full().bg(rgb(color))),
+                    .map(|color| div().flex_none().size_2().rounded_full().bg(rgb(color))),
             )
+            .child(column_title(
+                if editing_column {
+                    self.column_title_input.clone().into_any_element()
+                } else {
+                    column.title.clone().into_any_element()
+                },
+                editing_column,
+            ))
             .child(
                 div()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(text::PRIMARY))
-                    .child(column.title.clone()),
-            )
-            .child(
-                div()
+                    .flex_none()
                     .text_sm()
                     .text_color(rgb(text::MUTED))
                     .child(column.cards.len().to_string()),
@@ -342,10 +386,12 @@ impl BoardView {
         let cards = column.cards.iter().enumerate().map(|(i, item)| {
             let at_card = on_cards && at_cursor && i == self.card;
             let editing = at_card && self.mode == Mode::Edit;
+            let description_focused = editing
+                && self.card_description_input.focus_handle(cx).is_focused(window);
             let editors = editing.then(|| CardEditors {
-                title: &self.title_input,
-                description: &self.description_input,
-                description_focused: self.description_input.focus_handle(cx).is_focused(window),
+                title: &self.card_title_input,
+                description: &self.card_description_input,
+                description_focused,
             });
             card(item, editors)
                 .id(("card", i))
@@ -396,7 +442,10 @@ impl BoardView {
             .rounded_2xl()
             // Always there, so the cursor's doesn't shift the layout.
             .border_2()
-            .border_color(if !on_cards && at_cursor {
+            .border_color(if editing_column {
+                // The title's box has the accent instead.
+                rgb(surface::BORDER_MUTED)
+            } else if !on_cards && at_cursor {
                 cursor_color
             } else {
                 transparent_black().into()
@@ -424,6 +473,46 @@ impl BoardView {
             )
             .into_any_element()
     }
+}
+
+/// Around the column title's text, inside its box's border.
+const COLUMN_TITLE_PADDING_X: Pixels = px(4.);
+const COLUMN_TITLE_PADDING_Y: Pixels = px(1.);
+/// As `border_2`.
+const COLUMN_TITLE_BORDER: Pixels = px(2.);
+/// The text input's: as wide as its text plus the cursor after it.
+const CURSOR_WIDTH: Pixels = px(2.);
+
+/// A column's title, in a box like a card's fields while it's edited. The box
+/// is there unseen otherwise, so editing shifts nothing; pulled out by its
+/// padding and border, so it doesn't push the dot and the count away. Too
+/// long for the column, it's cut short with an ellipsis, on one line as the
+/// input is, which scrolls instead.
+fn column_title(title: AnyElement, editing: bool) -> Div {
+    div()
+        // Lets it shrink below its text's width, to what the header leaves.
+        .min_w_0()
+        .mx(-(COLUMN_TITLE_PADDING_X + COLUMN_TITLE_BORDER))
+        .my(-(COLUMN_TITLE_PADDING_Y + COLUMN_TITLE_BORDER))
+        .pl(COLUMN_TITLE_PADDING_X)
+        .py(COLUMN_TITLE_PADDING_Y)
+        .rounded_lg()
+        .border_2()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(text::PRIMARY))
+        .map(|d| {
+            if editing {
+                // The input is wider than the text by the cursor.
+                d.pr(COLUMN_TITLE_PADDING_X - CURSOR_WIDTH)
+                    .border_color(rgb(ACCENT))
+                    .bg(rgb(surface::SUNKEN))
+            } else {
+                d.pr(COLUMN_TITLE_PADDING_X)
+                    .border_color(transparent_black())
+                    .truncate()
+            }
+        })
+        .child(title)
 }
 
 impl Focusable for BoardView {
@@ -504,7 +593,7 @@ impl Render for BoardView {
             .on_action(cx.listener(|this, _: &EditAtStart, window, cx| {
                 this.enter_mode(Mode::Edit, window, cx);
                 if this.mode == Mode::Edit {
-                    this.title_input.update(cx, |input, cx| input.move_to(0, cx));
+                    this.first_field().update(cx, |input, cx| input.move_to(0, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| {

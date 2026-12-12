@@ -7,8 +7,8 @@
 use gpui::{App, KeyBinding};
 
 use crate::actions::{
-    Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
-    NextTab, PrevTab, ToggleVisual,
+    Cancel, Delete, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove,
+    NewBelow, NextTab, PrevTab, ToggleVisual,
 };
 use crate::workspace::command_palette::{
     Back, Confirm, CopyAll, CutAll, DeleteSelection, ExtendEnd, ExtendHome, ExtendLeft,
@@ -20,7 +20,7 @@ use crate::workspace::views::board::{
     MoveCardDown, MoveCardLeft, MoveCardRight, MoveCardUp, MoveColumnLeft, MoveColumnRight,
     NextCardField, NextColumn, OpenCard, PrevCardField, PrevColumn,
 };
-use crate::workspace::views::task_list::{Delete, MoveTaskDown, MoveTaskUp, ToggleDone};
+use crate::workspace::views::task_list::{MoveTaskDown, MoveTaskUp, ToggleDone};
 use crate::workspace::{CommandMode, OpenEntry, ToggleSwitchMode};
 
 /// Call once at startup.
@@ -39,10 +39,11 @@ fn bindings() -> Vec<KeyBinding> {
     const BOARD: &str = "Board && !TextInput";
     // The keys for the cards, which the Columns tab hides.
     const BOARD_CARDS: &str = "Board && tab == cards && !TextInput";
-    // A Visual selection takes only the keys that extend or leave it.
+    const BOARD_COLUMNS: &str = "Board && tab == columns && !TextInput";
+    // A Visual selection takes only the keys that extend, move, delete or
+    // leave it.
     const BOARD_NORMAL: &str = "Board && mode == normal";
     const BOARD_CARDS_NORMAL: &str = "Board && tab == cards && mode == normal";
-    const BOARD_COLUMNS_NORMAL: &str = "Board && tab == columns && mode == normal";
     const BOARD_VISUAL: &str = "Board && mode == visual";
     const BOARD_EDIT: &str = "Board && mode == edit";
 
@@ -151,18 +152,19 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("left", PrevColumn, Some(BOARD)),
         KeyBinding::new("l", NextColumn, Some(BOARD)),
         KeyBinding::new("right", NextColumn, Some(BOARD)),
-        KeyBinding::new("ctrl-shift-j", MoveCardDown, Some(BOARD_CARDS_NORMAL)),
-        KeyBinding::new("ctrl-shift-k", MoveCardUp, Some(BOARD_CARDS_NORMAL)),
-        KeyBinding::new("ctrl-shift-h", MoveCardLeft, Some(BOARD_CARDS_NORMAL)),
-        KeyBinding::new("ctrl-shift-l", MoveCardRight, Some(BOARD_CARDS_NORMAL)),
+        KeyBinding::new("ctrl-shift-j", MoveCardDown, Some(BOARD_CARDS)),
+        KeyBinding::new("ctrl-shift-k", MoveCardUp, Some(BOARD_CARDS)),
+        KeyBinding::new("ctrl-shift-h", MoveCardLeft, Some(BOARD_CARDS)),
+        KeyBinding::new("ctrl-shift-l", MoveCardRight, Some(BOARD_CARDS)),
         KeyBinding::new("space", OpenCard, Some(BOARD_CARDS_NORMAL)),
         KeyBinding::new("v", ToggleVisual, Some(BOARD)),
         KeyBinding::new("shift-v", ToggleVisual, Some(BOARD)),
         KeyBinding::new("escape", Cancel, Some(BOARD_VISUAL)),
-        KeyBinding::new("ctrl-shift-h", MoveColumnLeft, Some(BOARD_COLUMNS_NORMAL)),
-        KeyBinding::new("ctrl-shift-k", MoveColumnLeft, Some(BOARD_COLUMNS_NORMAL)),
-        KeyBinding::new("ctrl-shift-l", MoveColumnRight, Some(BOARD_COLUMNS_NORMAL)),
-        KeyBinding::new("ctrl-shift-j", MoveColumnRight, Some(BOARD_COLUMNS_NORMAL)),
+        KeyBinding::new("d", Delete, Some(BOARD)),
+        KeyBinding::new("ctrl-shift-h", MoveColumnLeft, Some(BOARD_COLUMNS)),
+        KeyBinding::new("ctrl-shift-k", MoveColumnLeft, Some(BOARD_COLUMNS)),
+        KeyBinding::new("ctrl-shift-l", MoveColumnRight, Some(BOARD_COLUMNS)),
+        KeyBinding::new("ctrl-shift-j", MoveColumnRight, Some(BOARD_COLUMNS)),
         KeyBinding::new("tab", NextTab, Some(BOARD)),
         KeyBinding::new("shift-tab", PrevTab, Some(BOARD)),
         KeyBinding::new("i", Edit, Some(BOARD_NORMAL)),
@@ -319,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn v_selects_cards_and_only_moving_keys_extend_the_selection() {
+    fn v_selects_cards_to_move_or_delete() {
         assert!(runs("v", BOARD, &ToggleVisual));
         assert!(runs("shift-v", BOARD, &ToggleVisual));
         assert!(runs("v", BOARD_VISUAL, &ToggleVisual));
@@ -328,19 +330,27 @@ mod tests {
         assert!(runs("k", BOARD_VISUAL, &MoveUp));
         assert!(runs("shift-g", BOARD_VISUAL, &MoveToBottom));
         assert!(runs("l", BOARD_VISUAL, &NextColumn));
-        for key in ["i", "a", "shift-i", "space", "ctrl-shift-j", "ctrl-shift-l"] {
+        assert!(runs("ctrl-shift-j", BOARD_VISUAL, &MoveCardDown));
+        assert!(runs("ctrl-shift-l", BOARD_VISUAL, &MoveCardRight));
+        assert!(runs("d", BOARD_VISUAL, &Delete));
+        assert!(runs("d", BOARD, &Delete));
+        for key in ["i", "a", "shift-i", "space"] {
             assert!(action_for(key, BOARD_VISUAL).is_none(), "{key}");
         }
     }
 
     #[test]
-    fn v_selects_columns_on_the_columns_tab() {
+    fn v_selects_columns_to_move_or_delete() {
         assert!(runs("v", BOARD_COLUMNS, &ToggleVisual));
         assert!(runs("v", BOARD_COLUMNS_VISUAL, &ToggleVisual));
         assert!(runs("escape", BOARD_COLUMNS_VISUAL, &Cancel));
         assert!(runs("h", BOARD_COLUMNS_VISUAL, &PrevColumn));
         assert!(runs("l", BOARD_COLUMNS_VISUAL, &NextColumn));
-        for key in ["i", "ctrl-shift-h", "ctrl-shift-l", "ctrl-shift-j", "j"] {
+        assert!(runs("ctrl-shift-h", BOARD_COLUMNS_VISUAL, &MoveColumnLeft));
+        assert!(runs("ctrl-shift-j", BOARD_COLUMNS_VISUAL, &MoveColumnRight));
+        assert!(runs("d", BOARD_COLUMNS_VISUAL, &Delete));
+        assert!(runs("d", BOARD_COLUMNS, &Delete));
+        for key in ["i", "j", "space"] {
             assert!(action_for(key, BOARD_COLUMNS_VISUAL).is_none(), "{key}");
         }
     }

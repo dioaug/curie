@@ -11,8 +11,8 @@ use gpui::{
 };
 
 use crate::actions::{
-    Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NextTab, PrevTab,
-    ToggleVisual,
+    Cancel, Delete, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NextTab,
+    PrevTab, ToggleVisual,
 };
 use crate::components::scroll_area::ScrollArea;
 use crate::components::text_input::{Submit, TextInput};
@@ -23,7 +23,7 @@ use crate::layout::main_content::{
 use crate::layout::mode_badge::mode_badge;
 use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
-use crate::model::board::{Board, Card, Column};
+use crate::model::board::{Board, Card, Column, shift};
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, selection, surface, text};
 use card::{CardEditors, card};
@@ -34,14 +34,16 @@ actions!(
         /// The cursor to the column on the left, or on the right.
         PrevColumn,
         NextColumn,
-        /// The cursor's card past its neighbour, or into the next column.
+        /// The selected cards (in Normal mode, the cursor's) past their
+        /// neighbour, or into the next column.
         MoveCardDown,
         MoveCardUp,
         MoveCardLeft,
         MoveCardRight,
         /// The cursor's card, in a dialog.
         OpenCard,
-        /// The cursor's column past its neighbour, on the Columns tab.
+        /// The selected columns (in Normal mode, the cursor's) past their
+        /// neighbour, on the Columns tab.
         MoveColumnLeft,
         MoveColumnRight,
         /// In Edit mode, the card's next field, or the previous; round and
@@ -200,8 +202,9 @@ impl BoardView {
         self.board.columns.get(column)?.cards.get(card)
     }
 
+    /// None in a column past the end, as when every column is deleted.
     fn cards_in(&self, column: usize) -> usize {
-        self.board.columns[column].cards.len()
+        self.board.columns.get(column).map_or(0, |column| column.cards.len())
     }
 
     /// Puts the cursor on `card` in `column`, or that column's last, and
@@ -214,8 +217,14 @@ impl BoardView {
         }
         self.column = column;
         self.card = card.min(self.cards_in(self.column).saturating_sub(1));
+        self.reveal_cursor(cx);
+    }
+
+    fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         self.board_scroll.scroll_to_item(self.column);
-        self.column_scrolls[self.column].scroll_to_item(self.card);
+        if let Some(scroll) = self.column_scrolls.get(self.column) {
+            scroll.scroll_to_item(self.card);
+        }
         cx.notify();
     }
 
@@ -238,15 +247,35 @@ impl BoardView {
         }
     }
 
-    fn move_card(&mut self, down: bool, cx: &mut Context<Self>) {
-        if let Some(to) = self.board.move_card(self.column, self.card, down) {
-            self.move_cursor(self.column, to, cx);
+    /// Puts the selection on `range`, after it's moved there, keeping the
+    /// cursor at the same end of it.
+    fn reselect(&mut self, range: Range<usize>) {
+        let (anchor, cursor) = if self.visual_cursor() >= self.visual_anchor {
+            (range.start, range.end - 1)
+        } else {
+            (range.end - 1, range.start)
+        };
+        self.visual_anchor = anchor;
+        match self.tab {
+            BoardTab::Cards => self.card = cursor,
+            BoardTab::Columns => self.column = cursor,
         }
     }
 
-    fn move_card_across(&mut self, right: bool, cx: &mut Context<Self>) {
-        if let Some((column, card)) = self.board.move_card_across(self.column, self.card, right) {
-            self.move_cursor(column, card, cx);
+    fn move_cards(&mut self, down: bool, cx: &mut Context<Self>) {
+        if let Some(to) = self.board.move_cards(self.column, self.selection(), down) {
+            self.reselect(to);
+            self.reveal_cursor(cx);
+        }
+    }
+
+    /// The selection goes along, into the other column.
+    fn move_cards_across(&mut self, right: bool, cx: &mut Context<Self>) {
+        let selection = self.selection();
+        if let Some((column, to)) = self.board.move_cards_across(self.column, selection, right) {
+            self.column = column;
+            self.reselect(to);
+            self.reveal_cursor(cx);
         }
     }
 
@@ -259,11 +288,32 @@ impl BoardView {
         }
     }
 
-    fn move_column(&mut self, right: bool, cx: &mut Context<Self>) {
-        if let Some(to) = self.board.move_column(self.column, right) {
-            self.column_scrolls.swap(self.column, to);
-            self.move_cursor(to, self.card, cx);
+    fn move_columns(&mut self, right: bool, cx: &mut Context<Self>) {
+        let selection = self.selection();
+        if let Some(to) = self.board.move_columns(selection.clone(), right) {
+            shift(&mut self.column_scrolls, selection, right);
+            self.reselect(to);
+            self.reveal_cursor(cx);
         }
+    }
+
+    /// The selected cards or columns; in Normal mode, the cursor's.
+    fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.selection();
+        match self.tab {
+            BoardTab::Cards => {
+                self.board.delete_cards(self.column, selection.clone());
+                self.card = selection.start;
+            }
+            BoardTab::Columns => {
+                let end = selection.end.min(self.column_scrolls.len());
+                self.column_scrolls.drain(selection.start.min(end)..end);
+                self.board.delete_columns(selection.clone());
+                self.column = selection.start;
+            }
+        }
+        self.enter_mode(Mode::Normal, window, cx);
+        self.move_cursor(self.column, self.card, cx);
     }
 
     /// Edit mode edits the cursor's card on the Cards tab, and its column's
@@ -658,14 +708,17 @@ impl Render for BoardView {
             .on_action(cx.listener(|this, _: &NextColumn, _, cx| {
                 this.move_cursor(this.column + 1, this.card, cx)
             }))
-            .on_action(cx.listener(|this, _: &MoveCardDown, _, cx| this.move_card(true, cx)))
-            .on_action(cx.listener(|this, _: &MoveCardUp, _, cx| this.move_card(false, cx)))
+            .on_action(cx.listener(|this, _: &MoveCardDown, _, cx| this.move_cards(true, cx)))
+            .on_action(cx.listener(|this, _: &MoveCardUp, _, cx| this.move_cards(false, cx)))
             .on_action(
-                cx.listener(|this, _: &MoveCardLeft, _, cx| this.move_card_across(false, cx)),
+                cx.listener(|this, _: &MoveCardLeft, _, cx| this.move_cards_across(false, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &MoveCardRight, _, cx| this.move_card_across(true, cx)),
+                cx.listener(|this, _: &MoveCardRight, _, cx| this.move_cards_across(true, cx)),
             )
+            .on_action(cx.listener(|this, _: &Delete, window, cx| {
+                this.delete_selection(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenCard, _, cx| this.open_card(cx)))
             .on_action(cx.listener(|this, _: &Edit, window, cx| {
                 this.enter_mode(Mode::Edit, window, cx)
@@ -694,10 +747,10 @@ impl Render for BoardView {
                 this.step_field(false, window, cx)
             }))
             .on_action(
-                cx.listener(|this, _: &MoveColumnLeft, _, cx| this.move_column(false, cx)),
+                cx.listener(|this, _: &MoveColumnLeft, _, cx| this.move_columns(false, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &MoveColumnRight, _, cx| this.move_column(true, cx)),
+                cx.listener(|this, _: &MoveColumnRight, _, cx| this.move_columns(true, cx)),
             )
             .on_action(
                 cx.listener(|this, _: &NextTab, _, cx| this.set_tab(this.tab.step(true), cx)),

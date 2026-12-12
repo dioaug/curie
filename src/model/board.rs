@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::task::{Filter, Task, Tasks};
 use crate::theme::colors;
 
@@ -37,53 +39,78 @@ pub struct Board {
 }
 
 impl Board {
-    /// Swaps column `column`'s card `card` with the one below it, or above;
-    /// returns where it went, or `None` at the end.
-    pub fn move_card(&mut self, column: usize, card: usize, down: bool) -> Option<usize> {
-        let cards = &mut self.columns.get_mut(column)?.cards;
-        let to = if down {
-            (card + 1 < cards.len()).then_some(card + 1)?
-        } else {
-            card.checked_sub(1)?
-        };
-        cards.swap(card, to);
-        Some(to)
-    }
-
-    /// Swaps column `column` with the one on its right, or its left;
-    /// returns where it went, or `None` at the end.
-    pub fn move_column(&mut self, column: usize, right: bool) -> Option<usize> {
-        let to = if right {
-            (column + 1 < self.columns.len()).then_some(column + 1)?
-        } else {
-            column.checked_sub(1)?
-        };
-        self.columns.swap(column, to);
-        Some(to)
-    }
-
-    /// Moves column `column`'s card `card` to the column on the right, or on
-    /// the left, at the same height, or last if that one is shorter;
-    /// returns where it went, or `None` at the end.
-    pub fn move_card_across(
+    /// Moves column `column`'s `cards` past the card below them, or above;
+    /// returns where they went, or `None` at the end.
+    pub fn move_cards(
         &mut self,
         column: usize,
-        card: usize,
+        cards: Range<usize>,
+        down: bool,
+    ) -> Option<Range<usize>> {
+        shift(&mut self.columns.get_mut(column)?.cards, cards, down)
+    }
+
+    /// Moves `columns` past the column on their right, or their left;
+    /// returns where they went, or `None` at the end.
+    pub fn move_columns(&mut self, columns: Range<usize>, right: bool) -> Option<Range<usize>> {
+        shift(&mut self.columns, columns, right)
+    }
+
+    /// Moves column `column`'s `cards` to the column on the right, or on the
+    /// left, at the same height, or last if that one is shorter; returns
+    /// where they went, or `None` at the end.
+    pub fn move_cards_across(
+        &mut self,
+        column: usize,
+        cards: Range<usize>,
         right: bool,
-    ) -> Option<(usize, usize)> {
+    ) -> Option<(usize, Range<usize>)> {
         let to_column = if right {
             (column + 1 < self.columns.len()).then_some(column + 1)?
         } else {
             column.checked_sub(1)?
         };
-        if card >= self.columns[column].cards.len() {
+        if cards.is_empty() || cards.end > self.columns[column].cards.len() {
             return None;
         }
-        let moved = self.columns[column].cards.remove(card);
-        let cards = &mut self.columns[to_column].cards;
-        let to = card.min(cards.len());
-        cards.insert(to, moved);
-        Some((to_column, to))
+        let moved: Vec<Card> = self.columns[column].cards.drain(cards.clone()).collect();
+        let to = &mut self.columns[to_column].cards;
+        let at = cards.start.min(to.len());
+        to.splice(at..at, moved);
+        Some((to_column, at..at + cards.len()))
+    }
+
+    /// Ignores cards past the column's end.
+    pub fn delete_cards(&mut self, column: usize, cards: Range<usize>) {
+        if let Some(column) = self.columns.get_mut(column) {
+            let end = cards.end.min(column.cards.len());
+            column.cards.drain(cards.start.min(end)..end);
+        }
+    }
+
+    /// Ignores columns past the board's end.
+    pub fn delete_columns(&mut self, columns: Range<usize>) {
+        let end = columns.end.min(self.columns.len());
+        self.columns.drain(columns.start.min(end)..end);
+    }
+}
+
+/// Moves `range` of `items` past the item after it, or before it; returns
+/// where it went, or `None` at the end.
+pub fn shift<T>(items: &mut [T], range: Range<usize>, forward: bool) -> Option<Range<usize>> {
+    if range.is_empty() || range.end > items.len() {
+        return None;
+    }
+    if forward {
+        if range.end == items.len() {
+            return None;
+        }
+        items[range.start..range.end + 1].rotate_right(1);
+        Some(range.start + 1..range.end + 1)
+    } else {
+        let before = range.start.checked_sub(1)?;
+        items[before..range.end].rotate_left(1);
+        Some(before..range.end - 1)
     }
 }
 
@@ -249,39 +276,59 @@ mod tests {
     }
 
     #[test]
-    fn move_card_swaps_with_a_neighbour() {
+    fn move_cards_goes_past_a_neighbour() {
         let mut board = board();
-        assert_eq!(board.move_card(0, 0, true), Some(1));
+        assert_eq!(board.move_cards(0, 0..1, true), Some(1..2));
         assert_eq!(titles(&board, 0), ["b", "a", "c"]);
-        assert_eq!(board.move_card(0, 1, false), Some(0));
-        assert_eq!(board.move_card(0, 2, true), None);
-        assert_eq!(board.move_card(0, 0, false), None);
+        assert_eq!(board.move_cards(0, 1..2, false), Some(0..1));
+        assert_eq!(board.move_cards(0, 2..3, true), None);
+        assert_eq!(board.move_cards(0, 0..1, false), None);
+        assert_eq!(board.move_cards(0, 0..2, true), Some(1..3));
+        assert_eq!(titles(&board, 0), ["c", "a", "b"]);
+        assert_eq!(board.move_cards(0, 1..3, false), Some(0..2));
         assert_eq!(titles(&board, 0), ["a", "b", "c"]);
+        assert_eq!(board.move_cards(1, 0..1, true), None);
     }
 
     #[test]
-    fn move_card_across_keeps_its_height_or_goes_last() {
+    fn move_cards_across_keeps_their_height_or_go_last() {
         let mut board = board();
-        assert_eq!(board.move_card_across(0, 0, true), Some((1, 0)));
+        assert_eq!(board.move_cards_across(0, 0..1, true), Some((1, 0..1)));
         assert_eq!(titles(&board, 1), ["a", "d"]);
-        assert_eq!(board.move_card_across(0, 1, true), Some((1, 1)));
-        assert_eq!(titles(&board, 1), ["a", "c", "d"]);
-        assert_eq!(board.move_card_across(1, 2, true), None);
-        assert_eq!(board.move_card_across(0, 0, false), None);
-        assert_eq!(board.move_card_across(1, 2, false), Some((0, 1)));
-        assert_eq!(titles(&board, 0), ["b", "d"]);
+        assert_eq!(board.move_cards_across(0, 0..2, true), Some((1, 0..2)));
+        assert_eq!(titles(&board, 0), Vec::<&str>::new());
+        assert_eq!(titles(&board, 1), ["b", "c", "a", "d"]);
+        assert_eq!(board.move_cards_across(1, 3..4, true), None);
+        assert_eq!(board.move_cards_across(0, 0..1, false), None);
+        assert_eq!(board.move_cards_across(1, 2..4, false), Some((0, 0..2)));
+        assert_eq!(titles(&board, 0), ["a", "d"]);
     }
 
     #[test]
-    fn move_column_swaps_with_a_neighbour() {
+    fn move_columns_goes_past_a_neighbour() {
         let mut board = board();
-        assert_eq!(board.move_column(0, true), Some(1));
+        assert_eq!(board.move_columns(0..1, true), Some(1..2));
         assert_eq!(titles(&board, 0), ["d"]);
         assert_eq!(titles(&board, 1), ["a", "b", "c"]);
-        assert_eq!(board.move_column(1, true), None);
-        assert_eq!(board.move_column(0, false), None);
-        assert_eq!(board.move_column(1, false), Some(0));
+        assert_eq!(board.move_columns(1..2, true), None);
+        assert_eq!(board.move_columns(0..1, false), None);
+        assert_eq!(board.move_columns(0..2, true), None);
+        assert_eq!(board.move_columns(1..2, false), Some(0..1));
         assert_eq!(titles(&board, 0), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn delete_ignores_what_is_past_the_end() {
+        let mut board = board();
+        board.delete_cards(0, 1..3);
+        assert_eq!(titles(&board, 0), ["a"]);
+        board.delete_cards(0, 0..5);
+        assert_eq!(titles(&board, 0), Vec::<&str>::new());
+        board.delete_cards(7, 0..1);
+        board.delete_columns(1..4);
+        assert_eq!(board.columns.len(), 1);
+        board.delete_columns(0..1);
+        assert!(board.columns.is_empty());
     }
 
     #[test]

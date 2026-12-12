@@ -36,6 +36,10 @@ pub mod selection {
     use super::ACCENT;
 
     pub const BG: u32 = ACCENT << 8 | 0x12;
+    /// Stronger than `BG`: the board's cards and columns have lighter
+    /// backgrounds of their own than a task row.
+    pub const BOARD_BG: u32 = ACCENT << 8 | 0x24;
+    pub const BOARD_HOVER: u32 = ACCENT << 8 | 0x36;
     pub const HOVER: u32 = ACCENT << 8 | 0x24;
     pub const MUTED: u32 = 0xffffff0d;
     pub const BOX: u32 = ACCENT << 8 | 0x1a;

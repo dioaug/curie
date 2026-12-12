@@ -36,9 +36,7 @@ use box_select::{BoxSelect, box_select_listeners};
 use drag::{Drag, DraggedTask, NoDragPreview};
 use task_item::{drag_preview, group_drag_preview, new_task_item, task_item, task_text};
 
-pub use keys::{
-    Delete, MoveTaskDown, MoveTaskUp, ToggleDone, ToggleVisual,
-};
+pub use keys::{Delete, MoveTaskDown, MoveTaskUp, ToggleDone};
 
 /// Hover group name for a task row; each row's delete button reacts only to
 /// hovering its own row (the nearest ancestor with this name).

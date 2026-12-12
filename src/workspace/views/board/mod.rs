@@ -1,6 +1,8 @@
 mod card;
 pub mod card_dialog;
 
+use std::ops::Range;
+
 use gpui::{
     AnyElement, App, AppContext, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, InteractiveElement, IntoElement, KeyContext, ParentElement, Pixels, Render,
@@ -10,6 +12,7 @@ use gpui::{
 
 use crate::actions::{
     Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NextTab, PrevTab,
+    ToggleVisual,
 };
 use crate::components::scroll_area::ScrollArea;
 use crate::components::text_input::{Submit, TextInput};
@@ -22,7 +25,7 @@ use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::board::{Board, Card, Column};
 use crate::theme::BORDER_WIDTH;
-use crate::theme::colors::{ACCENT, surface, text};
+use crate::theme::colors::{ACCENT, selection, surface, text};
 use card::{CardEditors, card};
 
 actions!(
@@ -117,8 +120,14 @@ pub struct BoardView {
     column: usize,
     card: usize,
     tab: BoardTab,
-    /// Normal, or Edit while the cursor's card is edited.
+    /// Normal; Edit while the cursor's card, or its column's title, is
+    /// edited; Visual while cards in the cursor's column, or columns, are
+    /// selected.
     mode: Mode,
+    /// Where the Visual selection started: a card in the cursor's column on
+    /// the Cards tab, a column on the Columns tab. It spans from here to the
+    /// cursor.
+    visual_anchor: usize,
     card_title_input: Entity<TextInput>,
     card_description_input: Entity<TextInput>,
     column_title_input: Entity<TextInput>,
@@ -167,6 +176,7 @@ impl BoardView {
             card: 0,
             tab: BoardTab::Cards,
             mode: Mode::Normal,
+            visual_anchor: 0,
             card_title_input,
             card_description_input,
             column_title_input,
@@ -195,13 +205,37 @@ impl BoardView {
     }
 
     /// Puts the cursor on `card` in `column`, or that column's last, and
-    /// scrolls it into view.
+    /// scrolls it into view. A Visual selection of cards stays in its
+    /// column: going to another leaves it.
     fn move_cursor(&mut self, column: usize, card: usize, cx: &mut Context<Self>) {
-        self.column = column.min(self.board.columns.len().saturating_sub(1));
+        let column = column.min(self.board.columns.len().saturating_sub(1));
+        if column != self.column && self.mode == Mode::Visual && self.tab == BoardTab::Cards {
+            self.mode = Mode::Normal;
+        }
+        self.column = column;
         self.card = card.min(self.cards_in(self.column).saturating_sub(1));
         self.board_scroll.scroll_to_item(self.column);
         self.column_scrolls[self.column].scroll_to_item(self.card);
         cx.notify();
+    }
+
+    /// What Visual mode selects: cards in the cursor's column on the Cards
+    /// tab, columns on the Columns tab. Otherwise just the cursor's.
+    fn selection(&self) -> Range<usize> {
+        let cursor = self.visual_cursor();
+        if self.mode == Mode::Visual {
+            cursor.min(self.visual_anchor)..cursor.max(self.visual_anchor) + 1
+        } else {
+            cursor..cursor + 1
+        }
+    }
+
+    /// The end of a Visual selection the cursor moves.
+    fn visual_cursor(&self) -> usize {
+        match self.tab {
+            BoardTab::Cards => self.card,
+            BoardTab::Columns => self.column,
+        }
     }
 
     fn move_card(&mut self, down: bool, cx: &mut Context<Self>) {
@@ -238,6 +272,12 @@ impl BoardView {
         // Leaving Edit mode, by any route, keeps the edit (like Vim).
         if mode != Mode::Edit {
             self.save_edit(cx);
+        }
+        if mode == Mode::Visual {
+            if self.tab == BoardTab::Cards && self.card(self.column, self.card).is_none() {
+                return;
+            }
+            self.visual_anchor = self.visual_cursor();
         }
         if mode == Mode::Edit {
             match self.tab {
@@ -334,7 +374,11 @@ impl BoardView {
         window.focus(&input.focus_handle(cx));
     }
 
+    /// A selection is of one tab's things, so it leaves Visual mode.
     fn set_tab(&mut self, tab: BoardTab, cx: &mut Context<Self>) {
+        if self.mode == Mode::Visual {
+            self.mode = Mode::Normal;
+        }
         self.tab = tab;
         cx.notify();
     }
@@ -357,6 +401,9 @@ impl BoardView {
         let at_cursor = c == self.column;
         let on_cards = self.tab == BoardTab::Cards;
         let editing_column = !on_cards && at_cursor && self.mode == Mode::Edit;
+        let selected_cards = (on_cards && at_cursor && self.mode == Mode::Visual)
+            .then(|| self.selection());
+        let selected = !on_cards && self.mode == Mode::Visual && self.selection().contains(&c);
         let header = div()
             .flex()
             .items_center()
@@ -387,6 +434,7 @@ impl BoardView {
         let cards = column.cards.iter().enumerate().map(|(i, item)| {
             let at_card = on_cards && at_cursor && i == self.card;
             let editing = at_card && self.mode == Mode::Edit;
+            let selected = selected_cards.as_ref().is_some_and(|cards| cards.contains(&i));
             let description_focused = editing
                 && self.card_description_input.focus_handle(cx).is_focused(window);
             let editors = editing.then(|| CardEditors {
@@ -399,17 +447,35 @@ impl BoardView {
                 .border_color(if editing {
                     // The fields' box has the accent instead.
                     rgb(surface::BORDER_MUTED)
-                } else if at_card {
+                } else if at_card || selected {
                     cursor_color
                 } else {
                     transparent_black().into()
                 })
+                .when(selected, |d| {
+                    // Muted, as the cursor, while the workspace has the keys.
+                    if self.workspace_mode.is_some() {
+                        d.bg(rgba(selection::MUTED))
+                    } else {
+                        d.bg(rgba(selection::BOARD_BG))
+                    }
+                })
                 // Clicks on the card being edited are for its inputs.
                 .when(!editing, |d| {
                     d.cursor_pointer()
-                        // White at 8%, from 6%.
-                        .hover(|style| style.bg(rgba(0xffffff14)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .hover(|style| {
+                            if selected {
+                                style.bg(rgba(selection::BOARD_HOVER))
+                            } else {
+                                // White at 8%, from 6%.
+                                style.bg(rgba(0xffffff14))
+                            }
+                        })
+                        // A click leaves Visual mode, as in the task list.
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if this.mode == Mode::Visual {
+                                this.enter_mode(Mode::Normal, window, cx);
+                            }
                             this.move_cursor(c, i, cx);
                             this.open_card(cx);
                         }))
@@ -446,18 +512,27 @@ impl BoardView {
             .border_color(if editing_column {
                 // The title's box has the accent instead.
                 rgb(surface::BORDER_MUTED)
-            } else if !on_cards && at_cursor {
+            } else if (!on_cards && at_cursor) || selected {
                 cursor_color
             } else {
                 transparent_black().into()
             })
             .bg(match column.color {
+                // Muted, as the cursor, while the workspace has the keys.
+                _ if selected && self.workspace_mode.is_some() => rgba(selection::MUTED),
+                _ if selected => rgba(selection::BOARD_BG),
                 // Its color at 8%, over the window's.
                 Some(color) => rgba(color << 8 | 0x14),
                 // White at 6%, as its cards.
                 None => rgba(0xffffff0f),
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.move_cursor(c, this.card, cx)))
+            // A click leaves Visual mode, as a card's does.
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.mode == Mode::Visual {
+                    this.enter_mode(Mode::Normal, window, cx);
+                }
+                this.move_cursor(c, this.card, cx)
+            }))
             .child(header)
             .child(
                 ScrollArea::new(("cards", c))
@@ -600,6 +675,14 @@ impl Render for BoardView {
                 if this.mode == Mode::Edit {
                     this.first_field().update(cx, |input, cx| input.move_to(0, cx));
                 }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleVisual, window, cx| {
+                let mode = if this.mode == Mode::Visual {
+                    Mode::Normal
+                } else {
+                    Mode::Visual
+                };
+                this.enter_mode(mode, window, cx)
             }))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| {
                 this.enter_mode(Mode::Normal, window, cx)

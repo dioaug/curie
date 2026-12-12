@@ -5,7 +5,7 @@ use gpui::{Action, App, Context, Div, KeyContext, Window, actions, prelude::*};
 use super::TaskListView;
 use crate::actions::{
     Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
-    NextTab, PrevTab,
+    NextTab, PrevTab, ToggleVisual,
 };
 use crate::layout::view_tabs::ViewTab;
 use crate::mode::Mode;
@@ -14,7 +14,6 @@ use crate::model::task::Filter;
 actions!(
     task_list,
     [
-        ToggleVisual,
         ToggleDone,
         Delete,
         /// Moves the selection (in Normal mode, the cursor's task) past its

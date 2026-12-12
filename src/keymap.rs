@@ -147,8 +147,9 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("k", MoveUp, Some(BOARD_CARDS)),
         KeyBinding::new("up", MoveUp, Some(BOARD_CARDS)),
         KeyBinding::new("ctrl-k", MoveUp, Some(BOARD_CARDS)),
-        KeyBinding::new("g", MoveToTop, Some(BOARD_CARDS)),
-        KeyBinding::new("shift-g", MoveToBottom, Some(BOARD_CARDS)),
+        // The first and last card, or on the Columns tab, column.
+        KeyBinding::new("g", MoveToTop, Some(BOARD)),
+        KeyBinding::new("shift-g", MoveToBottom, Some(BOARD)),
         KeyBinding::new("h", PrevColumn, Some(BOARD)),
         KeyBinding::new("left", PrevColumn, Some(BOARD)),
         KeyBinding::new("l", NextColumn, Some(BOARD)),
@@ -303,7 +304,9 @@ mod tests {
         assert!(runs("ctrl-shift-l", BOARD_COLUMNS, &MoveColumnRight));
         assert!(runs("ctrl-shift-j", BOARD_COLUMNS, &MoveColumnRight));
         assert!(runs("shift-tab", BOARD_COLUMNS, &PrevTab));
-        for key in ["j", "k", "down", "up", "ctrl-j", "ctrl-k", "g", "shift-g", "space"] {
+        assert!(runs("g", BOARD_COLUMNS, &MoveToTop));
+        assert!(runs("shift-g", BOARD_COLUMNS, &MoveToBottom));
+        for key in ["j", "k", "down", "up", "ctrl-j", "ctrl-k", "space"] {
             assert!(action_for(key, BOARD_COLUMNS).is_none(), "{key}");
         }
     }
@@ -368,6 +371,7 @@ mod tests {
         assert!(runs("l", BOARD_COLUMNS_VISUAL, &NextColumn));
         assert!(runs("ctrl-shift-h", BOARD_COLUMNS_VISUAL, &MoveColumnLeft));
         assert!(runs("ctrl-shift-j", BOARD_COLUMNS_VISUAL, &MoveColumnRight));
+        assert!(runs("shift-g", BOARD_COLUMNS_VISUAL, &MoveToBottom));
         assert!(runs("d", BOARD_COLUMNS_VISUAL, &Delete));
         assert!(runs("d", BOARD_COLUMNS, &Delete));
         for key in ["i", "j", "space"] {

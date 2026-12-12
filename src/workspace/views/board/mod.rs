@@ -329,6 +329,16 @@ impl BoardView {
         self.reveal_cursor(cx);
     }
 
+    /// The cursor to its column's first card, or its last; on the Columns
+    /// tab, to the first column, or the last.
+    fn move_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
+        let end = if last { usize::MAX } else { 0 };
+        match self.tab {
+            BoardTab::Cards => self.move_cursor(self.column, end, cx),
+            BoardTab::Columns => self.move_cursor(end, self.card, cx),
+        }
+    }
+
     fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         self.reveal_column(self.column);
         self.reveal_card(self.column, self.card);
@@ -1093,12 +1103,8 @@ impl Render for BoardView {
             .on_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 this.move_cursor(this.column, this.card.saturating_sub(1), cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &MoveToTop, _, cx| this.move_cursor(this.column, 0, cx)),
-            )
-            .on_action(cx.listener(|this, _: &MoveToBottom, _, cx| {
-                this.move_cursor(this.column, usize::MAX, cx)
-            }))
+            .on_action(cx.listener(|this, _: &MoveToTop, _, cx| this.move_to_end(false, cx)))
+            .on_action(cx.listener(|this, _: &MoveToBottom, _, cx| this.move_to_end(true, cx)))
             .on_action(cx.listener(|this, _: &PrevColumn, _, cx| {
                 this.move_cursor(this.column.saturating_sub(1), this.card, cx)
             }))

@@ -168,7 +168,13 @@ impl BoardView {
                 } else {
                     transparent_black().into()
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.move_cursor(c, i, cx)))
+                .cursor_pointer()
+                // White at 8%, from 6%.
+                .hover(|style| style.bg(rgba(0xffffff14)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.move_cursor(c, i, cx);
+                    this.open_card(cx);
+                }))
         });
         // Where a card would go, so the cursor has somewhere to be.
         let empty = column.cards.is_empty().then(|| {

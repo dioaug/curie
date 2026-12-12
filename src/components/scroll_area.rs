@@ -240,6 +240,11 @@ impl RenderOnce for ScrollArea {
             }
         });
         let handle = self.handle.unwrap_or_else(|| state.read(cx).handle.clone());
+        // Nothing to scroll to: scrolled through the pixel of rounding, by
+        // the wheel or to reveal a child, the content's edge would be cut.
+        if !overflows(&handle) && handle.offset().y != px(0.) {
+            handle.set_offset(point(handle.offset().x, px(0.)));
+        }
 
         let visibility = self.visibility;
         let hover = visibility == ScrollbarVisibility::Hover;
@@ -448,7 +453,8 @@ impl RenderOnce for ScrollArea {
 }
 
 /// Whether the content is longer than the box: not by just `ROUNDING_OVERFLOW`,
-/// which would show a scrollbar, and its padding, for nothing to scroll to.
+/// which would show a scrollbar, and its padding, for nothing to scroll to,
+/// and let it scroll that pixel.
 fn overflows(handle: &ScrollHandle) -> bool {
     handle.max_offset().height > ROUNDING_OVERFLOW
 }

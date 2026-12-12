@@ -637,7 +637,7 @@ impl BoardView {
                         if self.workspace_mode.is_some() {
                             d.bg(rgba(selection::MUTED))
                         } else {
-                            d.bg(rgba(selection::BOARD_BG))
+                            d.bg(rgba(selection::STRONG))
                         }
                     })
                     // Clicks on the card being edited are for its inputs.
@@ -647,7 +647,7 @@ impl BoardView {
                         d.cursor_pointer()
                             .hover(|style| {
                                 if selected {
-                                    style.bg(rgba(selection::BOARD_HOVER))
+                                    style.bg(rgba(selection::STRONG_HOVER))
                                 } else {
                                     // White at 8%, from 6%.
                                     style.bg(rgba(0xffffff14))
@@ -696,7 +696,7 @@ impl BoardView {
             .bg(match column.color {
                 // Muted, as the cursor, while the workspace has the keys.
                 _ if selected && self.workspace_mode.is_some() => rgba(selection::MUTED),
-                _ if selected => rgba(selection::BOARD_BG),
+                _ if selected => rgba(selection::STRONG),
                 // Its color at 8%, over the window's.
                 Some(color) => rgba(color << 8 | 0x14),
                 // White at 6%, as its cards.

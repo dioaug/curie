@@ -16,7 +16,7 @@ pub fn mode_badge(mode: Mode, workspace_mode: Option<WorkspaceMode>) -> Div {
         .justify_center()
         .pt(px(2.))
         .rounded_md()
-        .bg(rgb(color))
+        .bg(color)
         .text_color(rgb(text_color))
         .text_xs()
         .font_weight(FontWeight::BOLD)

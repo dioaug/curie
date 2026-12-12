@@ -6,6 +6,7 @@ use std::rc::Rc;
 use gpui::{
     App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb,
+    rgba,
 };
 
 use crate::theme::colors::{surface, text};
@@ -84,7 +85,7 @@ impl RenderOnce for Tabs {
                     .gap_1()
                     .pt(px(2.))
                     .rounded_md()
-                    .when(selected, |d| d.bg(rgb(surface::RAISED1)))
+                    .when(selected, |d| d.bg(rgba(surface::RAISED1_OVERLAY)))
                     .when(tab.disabled, |d| d.opacity(0.4))
                     .text_color(if selected || (hovered_tab == Some(i) && !tab.disabled) {
                         rgb(text::STRONG)

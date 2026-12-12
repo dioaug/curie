@@ -1,3 +1,5 @@
+use gpui::{Hsla, rgb, rgba};
+
 use crate::theme::colors::{self, surface, text};
 
 /// A view's own modes.
@@ -19,12 +21,12 @@ impl Mode {
         }
     }
 
-    pub fn color(self) -> u32 {
+    pub fn color(self) -> Hsla {
         match self {
-            Mode::Normal => colors::NORMAL_MODE,
-            Mode::Edit => colors::EDIT_MODE,
-            Mode::Visual => colors::VISUAL_MODE,
-            Mode::New => colors::NEW_MODE,
+            Mode::Normal => rgba(colors::NORMAL_MODE).into(),
+            Mode::Edit => rgb(colors::EDIT_MODE).into(),
+            Mode::Visual => rgb(colors::VISUAL_MODE).into(),
+            Mode::New => rgb(colors::NEW_MODE).into(),
         }
     }
 
@@ -73,12 +75,12 @@ impl WorkspaceMode {
         }
     }
 
-    pub fn color(self) -> u32 {
+    pub fn color(self) -> Hsla {
         match self {
-            WorkspaceMode::Command => colors::COMMAND_MODE,
-            WorkspaceMode::Switch => colors::SWITCH_MODE,
-            WorkspaceMode::Edit => colors::EDIT_MODE,
-            WorkspaceMode::New => colors::NEW_MODE,
+            WorkspaceMode::Command => rgba(colors::COMMAND_MODE).into(),
+            WorkspaceMode::Switch => rgb(colors::SWITCH_MODE).into(),
+            WorkspaceMode::Edit => rgb(colors::EDIT_MODE).into(),
+            WorkspaceMode::New => rgb(colors::NEW_MODE).into(),
         }
     }
 

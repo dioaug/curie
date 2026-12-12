@@ -6,6 +6,8 @@ pub mod surface {
     pub const BASE: u32 = 0x1e1e1e;
     pub const RAISED1: u32 = 0x343434;
     pub const RAISED2: u32 = 0x3e3e3e;
+    /// RGBA: `RAISED1` over `BASE`, and a step lighter over anything else.
+    pub const RAISED1_OVERLAY: u32 = 0xffffff19;
     pub const SIDEBAR: u32 = 0x1c1c1c;
     pub const BORDER_MUTED: u32 = 0x3a3a3a;
     pub const BORDER: u32 = 0x4a4a4a;
@@ -25,22 +27,22 @@ pub mod priority {
     pub const HIGH: u32 = 0xe06c75;
 }
 
-pub const NORMAL_MODE: u32 = surface::RAISED1;
+/// RGBA, as is `COMMAND_MODE`.
+pub const NORMAL_MODE: u32 = surface::RAISED1_OVERLAY;
 pub const EDIT_MODE: u32 = ACCENT;
 pub const VISUAL_MODE: u32 = 0xc678dd;
 pub const NEW_MODE: u32 = 0xe5c07b;
-pub const COMMAND_MODE: u32 = surface::RAISED1;
+pub const COMMAND_MODE: u32 = surface::RAISED1_OVERLAY;
 pub const SWITCH_MODE: u32 = 0x61afef;
 
 pub mod selection {
     use super::ACCENT;
 
     pub const BG: u32 = ACCENT << 8 | 0x12;
-    /// Stronger than `BG`: the board's cards and columns have lighter
-    /// backgrounds of their own than a task row.
-    pub const BOARD_BG: u32 = ACCENT << 8 | 0x24;
-    pub const BOARD_HOVER: u32 = ACCENT << 8 | 0x36;
-    pub const HOVER: u32 = ACCENT << 8 | 0x24;
+    /// Stronger than `BG`, for what can be on a raised background: tasks in
+    /// a card's dialog, and the board's cards and columns.
+    pub const STRONG: u32 = ACCENT << 8 | 0x24;
+    pub const STRONG_HOVER: u32 = ACCENT << 8 | 0x36;
     pub const MUTED: u32 = 0xffffff0d;
     pub const BOX: u32 = ACCENT << 8 | 0x1a;
     pub const BOX_BORDER: u32 = ACCENT << 8 | 0x80;

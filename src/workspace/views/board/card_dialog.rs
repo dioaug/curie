@@ -82,7 +82,7 @@ impl Render for CardDialog {
             .border(BORDER_WIDTH)
             // As the command palette's list.
             .border_color(rgb(surface::BORDER))
-            .bg(rgb(surface::RAISED1))
+            .bg(rgb(surface::BASE))
             .when_some(board.card(self.column, self.card), |d, card| {
                 d.child(
                     div()

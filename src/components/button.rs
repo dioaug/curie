@@ -169,7 +169,7 @@ impl ButtonVariant {
                 background: transparent,
                 // Translucent white, so it lightens whatever it's on (the page,
                 // a menu, a hovered row) by the same amount.
-                hover: rgba(0xffffff19),   // RAISED1 when over BASE
+                hover: rgba(surface::RAISED1_OVERLAY),
                 pressed: rgba(0xffffff0f), // 6% opacity
                 border: transparent,
                 text: rgb(text::PRIMARY),

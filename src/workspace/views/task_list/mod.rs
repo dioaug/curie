@@ -599,7 +599,7 @@ impl Render for TaskListView {
                     if self.workspace_mode.is_some() || muted {
                         d.bg(rgba(colors::selection::MUTED))
                     } else {
-                        d.bg(rgba(colors::selection::BG))
+                        d.bg(rgba(colors::selection::STRONG))
                     }
                 })
                 .cursor_pointer()
@@ -610,7 +610,7 @@ impl Render for TaskListView {
                         d.bg(rgba(colors::selection::MUTED))
                             .hover(|style| style.bg(rgba(colors::selection::MUTED)))
                     } else if selected {
-                        d.hover(|style| style.bg(rgba(colors::selection::HOVER)))
+                        d.hover(|style| style.bg(rgba(colors::selection::STRONG_HOVER)))
                     } else {
                         d.hover(|style| style.bg(rgb(self.hover_background())))
                     }

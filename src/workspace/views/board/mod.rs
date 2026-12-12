@@ -2,6 +2,7 @@ mod card;
 pub mod card_dialog;
 
 use std::ops::Range;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext, Axis, Bounds, Context, Div, ElementId, Entity, EventEmitter,
@@ -30,7 +31,7 @@ use crate::model::board::{Board, Card, Column, shift};
 use crate::model::task::Tasks;
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, NEW_MODE, selection, surface, text};
-use card::{CardEditors, card, new_card};
+use card::{CardEditors, ProgressSlide, card, new_card};
 
 actions!(
     board,
@@ -116,6 +117,29 @@ pub struct ShowCard {
 
 impl EventEmitter<ShowCard> for BoardView {}
 
+/// A card's progress, changed by its tasks, as its bar slides to it.
+struct ProgressChange {
+    column: usize,
+    card: usize,
+    slide: ProgressSlide,
+    to: f32,
+    at: Instant,
+}
+
+impl ProgressChange {
+    /// The slide, while it lasts.
+    fn slide_of(&self, column: usize, card: usize) -> Option<ProgressSlide> {
+        let sliding = self.at.elapsed() < self.slide.duration();
+        (sliding && (self.column, self.card) == (column, card)).then_some(self.slide)
+    }
+
+    /// Where the bar is, while it slides.
+    fn shown_of(&self, column: usize, card: usize) -> Option<f32> {
+        let slide = self.slide_of(column, card)?;
+        Some(slide.from + (self.to - slide.from) * slide.eased(self.at.elapsed()))
+    }
+}
+
 /// Columns of cards side by side, a cursor on one card.
 pub struct BoardView {
     focus_handle: FocusHandle,
@@ -146,6 +170,10 @@ pub struct BoardView {
     board_scroll: ScrollHandle,
     /// Each column's, down through its cards.
     column_scrolls: Vec<ScrollHandle>,
+    /// The last, while its card's bar slides. Only one card's tasks change
+    /// at a time: the dialog's.
+    progress_change: Option<ProgressChange>,
+    progress_changes: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -202,6 +230,8 @@ impl BoardView {
             column_title_input,
             board_scroll: ScrollHandle::new(),
             column_scrolls,
+            progress_change: None,
+            progress_changes: 0,
             _subscriptions,
         }
     }
@@ -228,11 +258,29 @@ impl BoardView {
         tasks: Tasks,
         cx: &mut Context<Self>,
     ) {
-        let column = self.board.columns.get_mut(column);
-        if let Some(card) = column.and_then(|column| column.cards.get_mut(card)) {
-            card.tasks = tasks;
-            cx.notify();
+        let cards = self.board.columns.get_mut(column).map(|column| &mut column.cards);
+        let Some(item) = cards.and_then(|cards| cards.get_mut(card)) else {
+            return;
+        };
+        let before = item.progress();
+        item.tasks = tasks;
+        let after = item.progress();
+        if after != before {
+            // From where the bar is, if it's still sliding.
+            let from = self.progress_change.as_ref().and_then(|p| p.shown_of(column, card));
+            self.progress_changes += 1;
+            self.progress_change = Some(ProgressChange {
+                column,
+                card,
+                slide: ProgressSlide {
+                    from: from.unwrap_or(before),
+                    id: self.progress_changes,
+                },
+                to: after,
+                at: Instant::now(),
+            });
         }
+        cx.notify();
     }
 
     /// None in a column past the end, as when every column is deleted.
@@ -622,7 +670,8 @@ impl BoardView {
                     title: &self.card_title_input,
                     description: &self.card_description_input,
                 });
-                card(item, editors)
+                let slide = self.progress_change.as_ref().and_then(|p| p.slide_of(c, i));
+                card(item, editors, slide)
                     .id(("card", i))
                     .border_color(if editing {
                         // As the sidebar's item being edited.

@@ -1,6 +1,9 @@
+use std::time::Duration;
+
 use gpui::{
-    Div, Entity, FontWeight, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder,
-    relative, rgb, rgba, transparent_black,
+    Animation, AnimationExt, AnyElement, Div, ElementId, Entity, FontWeight, IntoElement,
+    ParentElement, Styled, div, ease_out_quint, prelude::FluentBuilder, relative, rgb, rgba,
+    transparent_black,
 };
 
 use crate::components::text_input::TextInput;
@@ -15,12 +18,41 @@ pub struct CardEditors<'a> {
     pub description: &'a Entity<TextInput>,
 }
 
+/// How long a progress bar takes to slide to a new value.
+const PROGRESS_SLIDE_DURATION: Duration = Duration::from_millis(400);
+
+/// How long a progress bar waits before it moves: time to undo what changed
+/// it, as a task ticked or unticked by mistake, without the bar moving.
+const PROGRESS_DELAY: Duration = Duration::from_millis(500);
+
+/// A card's progress bar sliding from `from` to its progress, after
+/// `PROGRESS_DELAY`.
+#[derive(Clone, Copy)]
+pub struct ProgressSlide {
+    pub from: f32,
+    /// New for each slide, so a slide begun during another starts over.
+    pub id: usize,
+}
+
+impl ProgressSlide {
+    pub fn duration(&self) -> Duration {
+        PROGRESS_DELAY + PROGRESS_SLIDE_DURATION
+    }
+
+    /// How far the bar has gone from `from`, 0 to 1, `elapsed` after the
+    /// slide began.
+    pub fn eased(&self, elapsed: Duration) -> f32 {
+        let sliding = elapsed.saturating_sub(PROGRESS_DELAY).as_secs_f32();
+        ease_out_quint()((sliding / PROGRESS_SLIDE_DURATION.as_secs_f32()).min(1.))
+    }
+}
+
 /// A card on the board: its priority, title, description and progress. The
 /// caller sets its border's color, for the cursor. With `editors`, they stand
 /// in for the title and description, in the same text style, on the sunken
 /// background, as a new card's; the description's is there even when it has
-/// none, to add one.
-pub fn card(card: &Card, editors: Option<CardEditors>) -> Div {
+/// none, to add one. With `slide`, the bar slides to its progress.
+pub fn card(card: &Card, editors: Option<CardEditors>, slide: Option<ProgressSlide>) -> Div {
     let editing = editors.is_some();
     let (title, description_text) = match editors {
         Some(editors) => (
@@ -48,7 +80,7 @@ pub fn card(card: &Card, editors: Option<CardEditors>) -> Div {
             d.child(div().flex().child(priority_badge(level)))
         })
         .child(fields(title, description_text))
-        .child(progress(card.progress()))
+        .child(progress(card.progress(), slide))
 }
 
 /// A card not added yet, as the sidebar's: in New mode's color, on the
@@ -59,7 +91,7 @@ pub fn new_card(title: &Entity<TextInput>, description: &Entity<TextInput>) -> D
         .border_color(rgb(NEW_MODE))
         .bg(rgb(surface::SUNKEN))
         .child(fields(title.clone(), Some(description.clone())))
-        .child(progress(0.))
+        .child(progress(0., None))
 }
 
 fn frame() -> Div {
@@ -111,8 +143,23 @@ pub fn priority_badge(level: Priority) -> Div {
         .child(label)
 }
 
-/// `done`, 0 to 1, as a bar and a percentage.
-fn progress(done: f32) -> Div {
+/// `done`, 0 to 1, as a bar and a percentage; with `slide`, both on their
+/// way to it.
+fn progress(done: f32, slide: Option<ProgressSlide>) -> AnyElement {
+    let Some(slide) = slide else {
+        return progress_at(done).into_any_element();
+    };
+    let duration = slide.duration();
+    div()
+        .with_animation(
+            ElementId::NamedInteger("progress-slide".into(), slide.id as u64),
+            Animation::new(duration).with_easing(move |t| slide.eased(duration.mul_f32(t))),
+            move |d, t| d.child(progress_at(slide.from + (done - slide.from) * t)),
+        )
+        .into_any_element()
+}
+
+fn progress_at(done: f32) -> Div {
     div()
         .flex()
         .flex_col()
@@ -140,4 +187,19 @@ fn progress(done: f32) -> Div {
                         .bg(rgb(ACCENT)),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slide_holds_still_for_its_delay_then_gets_there() {
+        let slide = ProgressSlide { from: 1., id: 0 };
+        assert_eq!(slide.eased(Duration::ZERO), 0.);
+        assert_eq!(slide.eased(PROGRESS_DELAY), 0.);
+        assert!(slide.eased(PROGRESS_DELAY + PROGRESS_SLIDE_DURATION / 2) > 0.);
+        assert_eq!(slide.eased(slide.duration()), 1.);
+        assert_eq!(slide.eased(slide.duration() * 2), 1.);
+    }
 }

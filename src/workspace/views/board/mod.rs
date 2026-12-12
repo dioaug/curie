@@ -572,13 +572,7 @@ impl BoardView {
         cx.notify();
     }
 
-    fn render_column(
-        &self,
-        c: usize,
-        column: &Column,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_column(&self, c: usize, column: &Column, cx: &mut Context<Self>) -> AnyElement {
         // Muted while the command palette or the sidebar has the keys, as
         // the task list's cursor is.
         let cursor_color = if self.workspace_mode.is_some() {
@@ -609,18 +603,15 @@ impl BoardView {
                 let at_card = on_cards && at_cursor && i == self.card && !adding;
                 let editing = at_card && self.mode == Mode::Edit;
                 let selected = selected_cards.as_ref().is_some_and(|cards| cards.contains(&i));
-                let description_focused = editing
-                    && self.card_description_input.focus_handle(cx).is_focused(window);
                 let editors = editing.then(|| CardEditors {
                     title: &self.card_title_input,
                     description: &self.card_description_input,
-                    description_focused,
                 });
                 card(item, editors)
                     .id(("card", i))
                     .border_color(if editing {
-                        // The fields' box has the accent instead.
-                        rgb(surface::BORDER_MUTED)
+                        // As the sidebar's item being edited.
+                        rgb(ACCENT)
                     } else if at_card || selected {
                         cursor_color
                     } else {
@@ -872,7 +863,7 @@ impl Focusable for BoardView {
 }
 
 impl Render for BoardView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The bands already have `ROOT_PADDING` at their sides.
         let header = div()
             .px(WIDE_PADDING - ROOT_PADDING)
@@ -884,7 +875,7 @@ impl Render for BoardView {
             .columns
             .iter()
             .enumerate()
-            .map(|(c, column)| self.render_column(c, column, window, cx))
+            .map(|(c, column)| self.render_column(c, column, cx))
             .collect();
         if self.mode == Mode::New && self.tab == BoardTab::Columns {
             columns.insert(self.new_at.min(columns.len()), self.render_new_column());

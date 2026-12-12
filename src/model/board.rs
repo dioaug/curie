@@ -38,6 +38,13 @@ pub struct Board {
     pub columns: Vec<Column>,
 }
 
+/// Cards next to each other in a column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardRun {
+    pub column: usize,
+    pub cards: Range<usize>,
+}
+
 impl Board {
     /// Moves column `column`'s `cards` past the card below them, or above;
     /// returns where they went, or `None` at the end.
@@ -50,34 +57,85 @@ impl Board {
         shift(&mut self.columns.get_mut(column)?.cards, cards, down)
     }
 
-    /// Moves `columns` past the column on their right, or their left;
-    /// returns where they went, or `None` at the end.
-    pub fn move_columns(&mut self, columns: Range<usize>, right: bool) -> Option<Range<usize>> {
-        shift(&mut self.columns, columns, right)
+    /// Moves each of `runs` of columns past the column on its right, or its
+    /// left: see `shift_runs`.
+    pub fn move_column_runs(
+        &mut self,
+        runs: &[Range<usize>],
+        right: bool,
+    ) -> Option<Vec<Range<usize>>> {
+        shift_runs(&mut self.columns, runs, right)
     }
 
-    /// Moves column `column`'s `cards` to the column on the right, or on the
-    /// left, at the same height, or last if that one is shorter; returns
-    /// where they went, or `None` at the end.
-    pub fn move_cards_across(
-        &mut self,
-        column: usize,
-        cards: Range<usize>,
-        right: bool,
-    ) -> Option<(usize, Range<usize>)> {
-        let to_column = if right {
-            (column + 1 < self.columns.len()).then_some(column + 1)?
-        } else {
-            column.checked_sub(1)?
-        };
-        if cards.is_empty() || cards.end > self.columns[column].cards.len() {
+    /// As `move_cards`, each run, in a column of its own. Returns where they
+    /// went, in the same order; or `None`, moving none, if one is at its end.
+    pub fn move_card_runs(&mut self, runs: &[CardRun], down: bool) -> Option<Vec<CardRun>> {
+        let movable = runs.iter().all(|run| {
+            let len = self.columns.get(run.column).map_or(0, |column| column.cards.len());
+            let room = if down { run.cards.end < len } else { run.cards.start > 0 };
+            !run.cards.is_empty() && run.cards.end <= len && room
+        });
+        if !movable {
             return None;
         }
-        let moved: Vec<Card> = self.columns[column].cards.drain(cards.clone()).collect();
-        let to = &mut self.columns[to_column].cards;
-        let at = cards.start.min(to.len());
-        to.splice(at..at, moved);
-        Some((to_column, at..at + cards.len()))
+        runs.iter()
+            .map(|run| {
+                let cards = self.move_cards(run.column, run.cards.clone(), down)?;
+                Some(CardRun { column: run.column, cards })
+            })
+            .collect()
+    }
+
+    /// Moves the cards of `runs`, each in a column of its own, together into
+    /// the column past the furthest on the right, or on the left: in the
+    /// order of their columns, at the height of the furthest's, or last if
+    /// that one is shorter. Returns where each run went, in the same order;
+    /// or `None` at the end.
+    pub fn move_card_runs_across(
+        &mut self,
+        runs: &[CardRun],
+        right: bool,
+    ) -> Option<Vec<CardRun>> {
+        let valid = runs.iter().all(|run| {
+            let len = self.columns.get(run.column).map_or(0, |column| column.cards.len());
+            !run.cards.is_empty() && run.cards.end <= len
+        });
+        let furthest = if right {
+            runs.iter().max_by_key(|run| run.column)?
+        } else {
+            runs.iter().min_by_key(|run| run.column)?
+        };
+        let to_column = if right {
+            (furthest.column + 1 < self.columns.len()).then_some(furthest.column + 1)?
+        } else {
+            furthest.column.checked_sub(1)?
+        };
+        if !valid {
+            return None;
+        }
+        let at = furthest.cards.start.min(self.columns[to_column].cards.len());
+        let mut order: Vec<usize> = (0..runs.len()).collect();
+        order.sort_by_key(|&i| runs[i].column);
+        let mut moved = runs.to_vec();
+        let mut gathered = Vec::new();
+        for i in order {
+            let start = at + gathered.len();
+            gathered.extend(self.columns[runs[i].column].cards.drain(runs[i].cards.clone()));
+            moved[i] = CardRun {
+                column: to_column,
+                cards: start..at + gathered.len(),
+            };
+        }
+        self.columns[to_column].cards.splice(at..at, gathered);
+        Some(moved)
+    }
+
+    /// Each run, in a column of its own; as `delete_cards`, ignores cards
+    /// past a column's end.
+    pub fn delete_card_runs(&mut self, runs: &[CardRun]) {
+        for run in runs {
+            self.delete_cards(run.column, run.cards.clone());
+        }
     }
 
     /// Ignores cards past the column's end.
@@ -88,10 +146,9 @@ impl Board {
         }
     }
 
-    /// Ignores columns past the board's end.
-    pub fn delete_columns(&mut self, columns: Range<usize>) {
-        let end = columns.end.min(self.columns.len());
-        self.columns.drain(columns.start.min(end)..end);
+    /// Each of `runs` of columns: see `remove_runs`.
+    pub fn delete_columns(&mut self, runs: &[Range<usize>]) {
+        remove_runs(&mut self.columns, runs);
     }
 }
 
@@ -112,6 +169,61 @@ pub fn shift<T>(items: &mut [T], range: Range<usize>, forward: bool) -> Option<R
         items[before..range.end].rotate_left(1);
         Some(before..range.end - 1)
     }
+}
+
+/// As `shift`, each of `runs`, with items between them. Returns where they
+/// went, in the same order; or `None`, moving none, if one is at the end.
+pub fn shift_runs<T>(
+    items: &mut [T],
+    runs: &[Range<usize>],
+    forward: bool,
+) -> Option<Vec<Range<usize>>> {
+    let movable = runs.iter().all(|run| {
+        let room = if forward { run.end < items.len() } else { run.start > 0 };
+        !run.is_empty() && run.end <= items.len() && room
+    });
+    if !movable {
+        return None;
+    }
+    runs.iter().map(|run| shift(items, run.clone(), forward)).collect()
+}
+
+/// Removes each of `runs` from `items`, ignoring what's past the end.
+pub fn remove_runs<T>(items: &mut Vec<T>, runs: &[Range<usize>]) {
+    let mut runs = runs.to_vec();
+    // The last first, so the others' items stay where they are.
+    runs.sort_by_key(|run| std::cmp::Reverse(run.start));
+    for run in runs {
+        let end = run.end.min(items.len());
+        items.drain(run.start.min(end)..end);
+    }
+}
+
+/// `indexes`, rising, as runs of indexes next to each other.
+pub fn runs_of(indexes: impl IntoIterator<Item = usize>) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for i in indexes {
+        match runs.last_mut() {
+            Some(run) if run.end == i => run.end = i + 1,
+            _ => runs.push(i..i + 1),
+        }
+    }
+    runs
+}
+
+/// `runs` as one a column, in column order: those in the same column
+/// joined, from the first's start to the last's end.
+pub fn join_runs(runs: &[CardRun]) -> Vec<CardRun> {
+    let mut joined: Vec<CardRun> = Vec::new();
+    let mut sorted = runs.to_vec();
+    sorted.sort_by_key(|run| (run.column, run.cards.start));
+    for run in sorted {
+        match joined.last_mut() {
+            Some(last) if last.column == run.column => last.cards.end = run.cards.end,
+            _ => joined.push(run),
+        }
+    }
+    joined
 }
 
 /// Some cards to lay the board out with.
@@ -291,30 +403,100 @@ mod tests {
     }
 
     #[test]
-    fn move_cards_across_keeps_their_height_or_go_last() {
+    fn move_column_runs_goes_past_a_neighbour() {
         let mut board = board();
-        assert_eq!(board.move_cards_across(0, 0..1, true), Some((1, 0..1)));
+        assert_eq!(board.move_column_runs(&[0..1], true), Some(vec![1..2]));
+        assert_eq!(titles(&board, 0), ["d"]);
+        assert_eq!(titles(&board, 1), ["a", "b", "c"]);
+        assert_eq!(board.move_column_runs(&[1..2], true), None);
+        assert_eq!(board.move_column_runs(&[0..1], false), None);
+        assert_eq!(board.move_column_runs(&[0..2], true), None);
+        assert_eq!(board.move_column_runs(&[1..2], false), Some(vec![0..1]));
+        assert_eq!(titles(&board, 0), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn shift_runs_keeps_the_gaps_or_moves_none() {
+        let mut items = [0, 1, 2, 3, 4, 5];
+        assert_eq!(shift_runs(&mut items, &[0..2, 3..4], true), Some(vec![1..3, 4..5]));
+        assert_eq!(items, [2, 0, 1, 4, 3, 5]);
+        assert_eq!(shift_runs(&mut items, &[1..3, 5..6], true), None);
+        assert_eq!(shift_runs(&mut items, &[0..1, 4..5], false), None);
+        assert_eq!(items, [2, 0, 1, 4, 3, 5]);
+    }
+
+    #[test]
+    fn remove_runs_and_runs_of() {
+        let mut items = vec![0, 1, 2, 3, 4, 5];
+        remove_runs(&mut items, &[0..2, 3..4, 5..9]);
+        assert_eq!(items, [2, 4]);
+        assert_eq!(runs_of([0, 1, 3, 5, 6]), [0..2, 3..4, 5..7]);
+        assert_eq!(runs_of([]), Vec::<Range<usize>>::new());
+    }
+
+    fn run(column: usize, cards: Range<usize>) -> CardRun {
+        CardRun { column, cards }
+    }
+
+    #[test]
+    fn move_card_runs_moves_all_or_none() {
+        let mut board = board();
+        let runs = [run(0, 1..2), run(1, 0..1)];
+        assert_eq!(board.move_card_runs(&runs, true), None);
+        assert_eq!(titles(&board, 0), ["a", "b", "c"]);
+        assert_eq!(board.move_card_runs(&runs, false), None);
+        let runs = [run(0, 0..2)];
+        assert_eq!(board.move_card_runs(&runs, true), Some(vec![run(0, 1..3)]));
+        assert_eq!(titles(&board, 0), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn move_card_runs_across_keeps_one_run_at_its_height_or_last() {
+        let mut board = board();
+        let moved = board.move_card_runs_across(&[run(0, 0..1)], true);
+        assert_eq!(moved, Some(vec![run(1, 0..1)]));
         assert_eq!(titles(&board, 1), ["a", "d"]);
-        assert_eq!(board.move_cards_across(0, 0..2, true), Some((1, 0..2)));
+        let moved = board.move_card_runs_across(&[run(0, 0..2)], true);
+        assert_eq!(moved, Some(vec![run(1, 0..2)]));
         assert_eq!(titles(&board, 0), Vec::<&str>::new());
         assert_eq!(titles(&board, 1), ["b", "c", "a", "d"]);
-        assert_eq!(board.move_cards_across(1, 3..4, true), None);
-        assert_eq!(board.move_cards_across(0, 0..1, false), None);
-        assert_eq!(board.move_cards_across(1, 2..4, false), Some((0, 0..2)));
+        assert_eq!(board.move_card_runs_across(&[run(1, 3..4)], true), None);
+        assert_eq!(board.move_card_runs_across(&[run(0, 0..1)], false), None);
+        let moved = board.move_card_runs_across(&[run(1, 2..4)], false);
+        assert_eq!(moved, Some(vec![run(0, 0..2)]));
         assert_eq!(titles(&board, 0), ["a", "d"]);
     }
 
     #[test]
-    fn move_columns_goes_past_a_neighbour() {
+    fn move_card_runs_across_gathers_them_past_the_furthest() {
         let mut board = board();
-        assert_eq!(board.move_columns(0..1, true), Some(1..2));
-        assert_eq!(titles(&board, 0), ["d"]);
-        assert_eq!(titles(&board, 1), ["a", "b", "c"]);
-        assert_eq!(board.move_columns(1..2, true), None);
-        assert_eq!(board.move_columns(0..1, false), None);
-        assert_eq!(board.move_columns(0..2, true), None);
-        assert_eq!(board.move_columns(1..2, false), Some(0..1));
-        assert_eq!(titles(&board, 0), ["a", "b", "c"]);
+        board.columns.push(Column {
+            title: String::new(),
+            color: None,
+            cards: vec![Card {
+                title: "e".to_owned(),
+                description: None,
+                priority: None,
+                tasks: Tasks::new(Vec::new()),
+            }],
+        });
+        // From the cursor's end, as the view keeps them.
+        let runs = [run(1, 0..1), run(0, 1..3)];
+        assert_eq!(board.move_card_runs_across(&runs, false), None);
+        let moved = board.move_card_runs_across(&runs, true);
+        assert_eq!(moved, Some(vec![run(2, 2..3), run(2, 0..2)]));
+        assert_eq!(titles(&board, 0), ["a"]);
+        assert_eq!(titles(&board, 1), Vec::<&str>::new());
+        assert_eq!(titles(&board, 2), ["b", "c", "d", "e"]);
+        assert_eq!(join_runs(&moved.unwrap()), [run(2, 0..3)]);
+    }
+
+    #[test]
+    fn delete_card_runs_deletes_each() {
+        let mut board = board();
+        board.delete_card_runs(&[run(0, 1..3), run(1, 0..1)]);
+        assert_eq!(titles(&board, 0), ["a"]);
+        assert_eq!(titles(&board, 1), Vec::<&str>::new());
     }
 
     #[test]
@@ -325,9 +507,9 @@ mod tests {
         board.delete_cards(0, 0..5);
         assert_eq!(titles(&board, 0), Vec::<&str>::new());
         board.delete_cards(7, 0..1);
-        board.delete_columns(1..4);
+        board.delete_columns(&[1..4]);
         assert_eq!(board.columns.len(), 1);
-        board.delete_columns(0..1);
+        board.delete_columns(&[0..1]);
         assert!(board.columns.is_empty());
     }
 

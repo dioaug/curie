@@ -1,3 +1,4 @@
+pub mod box_select;
 pub mod button;
 pub mod checkbox;
 pub mod dialog;

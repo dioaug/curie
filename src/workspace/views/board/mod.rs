@@ -1,3 +1,4 @@
+mod box_select;
 mod card;
 pub mod card_dialog;
 
@@ -5,17 +6,18 @@ use std::ops::Range;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext, Axis, Bounds, Context, Div, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, KeyContext,
-    MouseButton, ParentElement, Pixels, Render, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Subscription, Window, actions, div, point,
-    prelude::FluentBuilder, px, rgb, rgba, transparent_black,
+    AnyElement, App, AppContext, Axis, Bounds, ClickEvent, Context, Div, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement,
+    KeyContext, MouseButton, MouseDownEvent, ParentElement, Pixels, Render, ScrollHandle,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Window, actions,
+    div, point, prelude::FluentBuilder, px, rgb, rgba, transparent_black,
 };
 
 use crate::actions::{
     Cancel, Delete, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove,
     NewBelow, NextTab, PrevTab, ToggleVisual,
 };
+use crate::components::box_select::{box_select_listeners, is_box_drawn, selection_box};
 use crate::components::scroll_area::{
     EDGE_FADE, ScrollArea, edge_fades, rerender_on_scroll_change, reveal_item,
 };
@@ -27,10 +29,11 @@ use crate::layout::main_content::{
 use crate::layout::mode_badge::mode_badge;
 use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
-use crate::model::board::{Board, Card, Column, shift};
+use crate::model::board::{Board, Card, CardRun, Column, join_runs, remove_runs, shift_runs};
 use crate::model::task::Tasks;
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, NEW_MODE, selection, surface, text};
+use box_select::BoxSelect;
 use card::{CardEditors, ProgressSlide, card, new_card};
 
 actions!(
@@ -163,6 +166,16 @@ pub struct BoardView {
     /// the Cards tab, a column on the Columns tab. It spans from here to the
     /// cursor.
     visual_anchor: usize,
+    /// On the Cards tab, a Visual selection drawn with a box over cards in
+    /// more than one column, in place of `visual_anchor`'s; or what they make
+    /// gathered into one, the cursor maybe inside it. The cursor is in one of
+    /// them. Moving it goes on from its column's alone.
+    box_runs: Option<Vec<CardRun>>,
+    /// On the Columns tab, a Visual selection drawn with a box over columns
+    /// not all next to each other, in place of `visual_anchor`'s. The cursor
+    /// is in one of them. Moving it goes on from its own alone.
+    box_columns: Option<Vec<Range<usize>>>,
+    box_select: Option<BoxSelect>,
     card_title_input: Entity<TextInput>,
     card_description_input: Entity<TextInput>,
     column_title_input: Entity<TextInput>,
@@ -224,6 +237,9 @@ impl BoardView {
             tab,
             mode: Mode::Normal,
             visual_anchor: 0,
+            box_runs: None,
+            box_columns: None,
+            box_select: None,
             new_at: 0,
             card_title_input,
             card_description_input,
@@ -292,6 +308,18 @@ impl BoardView {
     /// scrolls it into view. A Visual selection of cards stays in its
     /// column: going to another leaves it.
     fn move_cursor(&mut self, column: usize, card: usize, cx: &mut Context<Self>) {
+        if let Some(runs) = self.box_runs.take()
+            && let Some(run) = runs.iter().find(|run| run.column == self.column)
+        {
+            let last = run.cards.end - 1;
+            self.visual_anchor = if self.card == last { run.cards.start } else { last };
+        }
+        if let Some(runs) = self.box_columns.take()
+            && let Some(run) = runs.iter().find(|run| run.contains(&self.column))
+        {
+            let last = run.end - 1;
+            self.visual_anchor = if self.column == last { run.start } else { last };
+        }
         let column = column.min(self.board.columns.len().saturating_sub(1));
         if column != self.column && self.mode == Mode::Visual && self.tab == BoardTab::Cards {
             self.mode = Mode::Normal;
@@ -333,6 +361,38 @@ impl BoardView {
         }
     }
 
+    /// The cards selected, or the cursor's: see `selection`. Column by
+    /// column, for a box drawn over more than one.
+    fn card_runs(&self) -> Vec<CardRun> {
+        match &self.box_runs {
+            Some(runs) if self.mode == Mode::Visual => runs.clone(),
+            _ => vec![CardRun {
+                column: self.column,
+                cards: self.selection(),
+            }],
+        }
+    }
+
+    /// The columns selected, or the cursor's: see `selection`. Run by run,
+    /// for a box drawn over columns not all next to each other.
+    fn column_runs(&self) -> Vec<Range<usize>> {
+        match &self.box_columns {
+            Some(runs) if self.mode == Mode::Visual => runs.clone(),
+            _ => vec![self.selection()],
+        }
+    }
+
+    /// The cards Visual mode selects in `column`, on the Cards tab.
+    fn visual_cards_in(&self, column: usize) -> Option<Range<usize>> {
+        if self.tab != BoardTab::Cards || self.mode != Mode::Visual {
+            return None;
+        }
+        match &self.box_runs {
+            Some(runs) => runs.iter().find(|run| run.column == column).map(|run| run.cards.clone()),
+            None => (column == self.column).then(|| self.selection()),
+        }
+    }
+
     /// The end of a Visual selection the cursor moves.
     fn visual_cursor(&self) -> usize {
         match self.tab {
@@ -357,20 +417,35 @@ impl BoardView {
     }
 
     fn move_cards(&mut self, down: bool, cx: &mut Context<Self>) {
-        if let Some(to) = self.board.move_cards(self.column, self.selection(), down) {
-            self.reselect(to);
-            self.reveal_cursor(cx);
+        let runs = self.card_runs();
+        if let Some(moved) = self.board.move_card_runs(&runs, down) {
+            self.follow_cards(&runs, moved, cx);
         }
     }
 
-    /// The selection goes along, into the other column.
+    /// The selection goes along, into the next column: from more than one,
+    /// together.
     fn move_cards_across(&mut self, right: bool, cx: &mut Context<Self>) {
-        let selection = self.selection();
-        if let Some((column, to)) = self.board.move_cards_across(self.column, selection, right) {
-            self.column = column;
-            self.reselect(to);
-            self.reveal_cursor(cx);
+        let runs = self.card_runs();
+        if let Some(moved) = self.board.move_card_runs_across(&runs, right) {
+            self.follow_cards(&runs, moved, cx);
         }
+    }
+
+    /// Puts the cursor and the selection on the cards from `runs`, now at
+    /// `moved`.
+    fn follow_cards(&mut self, runs: &[CardRun], moved: Vec<CardRun>, cx: &mut Context<Self>) {
+        let Some(i) = runs.iter().position(|run| run.column == self.column) else {
+            return;
+        };
+        self.column = moved[i].column;
+        if self.box_runs.is_some() {
+            self.card = moved[i].cards.start + (self.card - runs[i].cards.start);
+            self.box_runs = Some(join_runs(&moved));
+        } else {
+            self.reselect(moved[i].cards.clone());
+        }
+        self.reveal_cursor(cx);
     }
 
     fn open_card(&mut self, cx: &mut Context<Self>) {
@@ -383,27 +458,39 @@ impl BoardView {
     }
 
     fn move_columns(&mut self, right: bool, cx: &mut Context<Self>) {
-        let selection = self.selection();
-        if let Some(to) = self.board.move_columns(selection.clone(), right) {
-            shift(&mut self.column_scrolls, selection, right);
-            self.reselect(to);
-            self.reveal_cursor(cx);
+        let runs = self.column_runs();
+        let Some(moved) = self.board.move_column_runs(&runs, right) else {
+            return;
+        };
+        shift_runs(&mut self.column_scrolls, &runs, right);
+        let Some(i) = runs.iter().position(|run| run.contains(&self.column)) else {
+            return;
+        };
+        if self.box_columns.is_some() {
+            self.column = moved[i].start + (self.column - runs[i].start);
+            self.box_columns = Some(moved);
+        } else {
+            self.reselect(moved[i].clone());
         }
+        self.reveal_cursor(cx);
     }
 
     /// The selected cards or columns; in Normal mode, the cursor's.
     fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selection = self.selection();
         match self.tab {
             BoardTab::Cards => {
-                self.board.delete_cards(self.column, selection.clone());
-                self.card = selection.start;
+                let runs = self.card_runs();
+                if let Some(run) = runs.iter().find(|run| run.column == self.column) {
+                    self.card = run.cards.start;
+                }
+                self.board.delete_card_runs(&runs);
             }
             BoardTab::Columns => {
-                let end = selection.end.min(self.column_scrolls.len());
-                self.column_scrolls.drain(selection.start.min(end)..end);
-                self.board.delete_columns(selection.clone());
-                self.column = selection.start;
+                let runs = self.column_runs();
+                remove_runs(&mut self.column_scrolls, &runs);
+                self.board.delete_columns(&runs);
+                // Where the first was; none before it go.
+                self.column = runs.first().map_or(self.column, |run| run.start);
             }
         }
         self.enter_mode(Mode::Normal, window, cx);
@@ -416,6 +503,8 @@ impl BoardView {
         // Leaving Edit or New mode, by any route, keeps what was typed (like
         // Vim).
         self.save_typing(cx);
+        self.box_runs = None;
+        self.box_columns = None;
         if mode == Mode::Visual {
             if self.tab == BoardTab::Cards && self.card(self.column, self.card).is_none() {
                 return;
@@ -623,7 +712,8 @@ impl BoardView {
         self.set_tab(tab, cx);
     }
 
-    /// A selection is of one tab's things, so it leaves Visual mode.
+    /// A selection, or a box being drawn, is of one tab's things, so it leaves
+    /// Visual mode.
     fn set_tab(&mut self, tab: BoardTab, cx: &mut Context<Self>) {
         if !self.tab_enabled(tab) {
             return;
@@ -631,6 +721,9 @@ impl BoardView {
         if self.mode == Mode::Visual {
             self.mode = Mode::Normal;
         }
+        self.box_runs = None;
+        self.box_columns = None;
+        self.box_select = None;
         self.tab = tab;
         cx.notify();
     }
@@ -649,9 +742,10 @@ impl BoardView {
         let at_cursor = c == self.column;
         let on_cards = self.tab == BoardTab::Cards;
         let editing_column = !on_cards && at_cursor && self.mode == Mode::Edit;
-        let selected_cards = (on_cards && at_cursor && self.mode == Mode::Visual)
-            .then(|| self.selection());
-        let selected = !on_cards && self.mode == Mode::Visual && self.selection().contains(&c);
+        let selected_cards = self.visual_cards_in(c);
+        let selected = !on_cards
+            && self.mode == Mode::Visual
+            && self.column_runs().iter().any(|run| run.contains(&c));
         let adding_card = on_cards && at_cursor && adding;
         let title = if editing_column {
             column_title(self.column_title_input.clone().into_any_element(), Title::Edited)
@@ -703,7 +797,10 @@ impl BoardView {
                                 }
                             })
                             // A click leaves Visual mode, as in the task list.
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |this, event, window, cx| {
+                                if is_box_drawn(event) {
+                                    return;
+                                }
                                 if this.mode == Mode::Visual {
                                     this.enter_mode(Mode::Normal, window, cx);
                                 }
@@ -754,7 +851,10 @@ impl BoardView {
             // A click leaves Visual mode, as a card's does; New mode's
             // column can move this one along, as a card can a card.
             .when(!adding, |d| {
-                d.on_click(cx.listener(move |this, _, window, cx| {
+                d.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    if is_box_drawn(event) {
+                        return;
+                    }
                     if this.mode == Mode::Visual {
                         this.enter_mode(Mode::Normal, window, cx);
                     }
@@ -927,7 +1027,8 @@ impl Focusable for BoardView {
 }
 
 impl Render for BoardView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.scroll_for_box_select(window, cx);
         // The bands already have `ROOT_PADDING` at their sides.
         let header = div()
             .px(WIDE_PADDING - ROOT_PADDING)
@@ -966,9 +1067,26 @@ impl Render for BoardView {
         context.set("tab", self.tab.context_name());
         context.set("mode", self.mode.context_name());
 
+        let selection_box = self
+            .box_select
+            .as_ref()
+            .filter(|select| select.active)
+            .map(|select| selection_box(self.box_select_bounds(select, true)));
+
         main_content_wrapper()
             .key_context(context)
             .track_focus(&self.focus_handle)
+            // A press anywhere leaves Visual mode, as a click on a card or
+            // column does, and may start a box.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    if this.mode == Mode::Visual {
+                        this.enter_mode(Mode::Normal, window, cx);
+                    }
+                    this.start_box_select(event.position);
+                }),
+            )
             .on_action(cx.listener(|this, _: &MoveDown, _, cx| {
                 this.move_cursor(this.column, this.card + 1, cx)
             }))
@@ -1080,6 +1198,18 @@ impl Render for BoardView {
                     ))
                     .child(rerender_on_scroll_change(&self.board_scroll)),
             ))
+            .children(selection_box)
+            .when(self.box_select.is_some(), |d| {
+                d.child(box_select_listeners(
+                    cx.entity(),
+                    Self::box_select_moved,
+                    |this, cx| {
+                        if this.box_select.take().is_some() {
+                            cx.notify();
+                        }
+                    },
+                ))
+            })
             .child(main_content_footer(
                 div()
                     .px(FOOTER_PADDING - ROOT_PADDING)

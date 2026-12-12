@@ -31,7 +31,8 @@ use crate::mode::{Mode, WorkspaceMode};
 use crate::model::task::{Filter, Task, Tasks};
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{self, ACCENT, surface, text};
-use box_select::{BoxSelect, box_select_listeners, selection_box};
+use box_select::BoxSelect;
+use crate::components::box_select::{box_select_listeners, selection_box};
 use drag::{Drag, DraggedTask, NoDragPreview};
 use task_item::{drag_preview, group_drag_preview, new_task_item, task_item, task_text};
 
@@ -792,7 +793,15 @@ impl Render for TaskListView {
             .children(drag_preview)
             .children(selection_box)
             .when(self.box_select.is_some(), |d| {
-                d.child(box_select_listeners(cx.entity()))
+                d.child(box_select_listeners(
+                    cx.entity(),
+                    Self::box_select_moved,
+                    |this, cx| {
+                        if this.box_select.take().is_some() {
+                            cx.notify();
+                        }
+                    },
+                ))
             })
     }
 }

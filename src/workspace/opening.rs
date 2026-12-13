@@ -10,7 +10,7 @@ use crate::project::file::ProjectInfo;
 use crate::project::{open_file, same_file};
 
 pub fn window_title(project: &ProjectInfo) -> String {
-    format!("{} — {}", crate::APP_TITLE, project.name)
+    format!("{} - {}", crate::APP_TITLE, project.name)
 }
 
 impl Workspace {

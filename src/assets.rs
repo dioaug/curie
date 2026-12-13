@@ -9,6 +9,24 @@ pub const ELLIPSIS_ICON: &str = "ellipsis-vertical.svg";
 pub const PLACEHOLDER_ICON: &str = "placeholder.svg";
 pub const REPEAT_ICON: &str = "repeat.svg";
 
+/// The icons an entry can have, by the name a project file saves them as.
+const ENTRY_ICONS: [(&str, &str); 1] = [("placeholder", PLACEHOLDER_ICON)];
+
+/// A name a file doesn't know gets the placeholder.
+pub fn entry_icon_path(name: &str) -> &'static str {
+    ENTRY_ICONS
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map_or(PLACEHOLDER_ICON, |(_, path)| path)
+}
+
+pub fn entry_icon_name(path: &str) -> &'static str {
+    ENTRY_ICONS
+        .iter()
+        .find(|(_, known)| *known == path)
+        .map_or(ENTRY_ICONS[0].0, |(name, _)| name)
+}
+
 /// Serves the SVGs that `svg().path(...)` loads, embedded in the binary.
 pub struct Assets;
 

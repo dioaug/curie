@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "saved_by": "0.1.0",
+  "project": {
+    "name": "Lorem Ipsum",
+    "created_at": "2026-12-01T09:30:00Z",
+    "modified_at": "2026-12-12T14:05:12Z"
+  },
+  "next_id": 3,
+  "entries": [
+    {
+      "id": 0,
+      "title": "Lorem ipsum",
+      "icon": "placeholder",
+      "color": null,
+      "type": "tasks",
+      "data": {
+        "tasks": [
+          {
+            "text": "Dolor sit amet",
+            "done": true
+          },
+          {
+            "text": "Consectetur adipiscing elit",
+            "done": false
+          }
+        ]
+      }
+    },
+    {
+      "id": 1,
+      "title": "Sed do eiusmod",
+      "icon": "placeholder",
+      "color": "#61afef",
+      "type": "board",
+      "data": {
+        "columns": [
+          {
+            "title": "Tempor",
+            "color": null,
+            "cards": [
+              {
+                "title": "Incididunt ut labore",
+                "description": "Et dolore magna aliqua.",
+                "priority": "high",
+                "tasks": [
+                  {
+                    "text": "Ut enim ad minim veniam",
+                    "done": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "title": "Quis nostrud",
+      "icon": "placeholder",
+      "color": null,
+      "type": "none",
+      "data": {}
+    }
+  ]
+}

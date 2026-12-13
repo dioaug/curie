@@ -1,19 +1,25 @@
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
+use super::hex_color;
 use super::task::{Filter, Task, Tasks};
 use crate::theme::colors;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Priority {
     Low,
     Medium,
     High,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Card {
     pub title: String,
     pub description: Option<String>,
     pub priority: Option<Priority>,
+    #[serde(default)]
     pub tasks: Tasks,
 }
 
@@ -27,13 +33,17 @@ impl Card {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Column {
     pub title: String,
     /// An `0xrrggbb` color, as a sidebar entry's.
+    #[serde(with = "hex_color", default)]
     pub color: Option<u32>,
+    #[serde(default)]
     pub cards: Vec<Card>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Board {
     pub columns: Vec<Column>,
 }
@@ -545,5 +555,58 @@ mod tests {
             ..card
         };
         assert_eq!(empty.progress(), 0.);
+    }
+
+    fn round_trip(board: &Board) -> serde_json::Value {
+        let json = serde_json::to_value(board).unwrap();
+        let loaded: Board = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&loaded).unwrap(), json);
+        json
+    }
+
+    #[test]
+    fn a_full_board_goes_round() {
+        let json = round_trip(&sample_board());
+        assert_eq!(json["columns"][1]["color"], "#fab387");
+    }
+
+    #[test]
+    fn a_card_with_nothing_but_a_title_goes_round() {
+        let board = Board {
+            columns: vec![Column {
+                title: "To Do".to_owned(),
+                color: None,
+                cards: vec![Card {
+                    title: "Bare".to_owned(),
+                    description: None,
+                    priority: None,
+                    tasks: Tasks::default(),
+                }],
+            }],
+        };
+        let json = round_trip(&board);
+        assert!(json["columns"][0]["color"].is_null());
+    }
+
+    #[test]
+    fn a_priority_is_saved_by_name() {
+        assert_eq!(serde_json::to_value(Priority::High).unwrap(), "high");
+    }
+
+    #[test]
+    fn optional_fields_can_be_left_out_of_a_file() {
+        let board: Board = serde_json::from_str(
+            r#"{ "columns": [{ "title": "To Do", "cards": [{ "title": "Bare" }] }] }"#,
+        )
+        .unwrap();
+        let card = &board.columns[0].cards[0];
+        assert!(board.columns[0].color.is_none());
+        assert!(card.description.is_none() && card.priority.is_none() && card.tasks.is_empty());
+    }
+
+    #[test]
+    fn a_color_that_isn_t_hex_is_refused() {
+        let json = r##"{ "columns": [{ "title": "To Do", "color": "#61af", "cards": [] }] }"##;
+        assert!(serde_json::from_str::<Board>(json).is_err());
     }
 }

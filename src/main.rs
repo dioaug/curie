@@ -5,6 +5,7 @@ mod keymap;
 mod layout;
 mod mode;
 mod model;
+mod project;
 mod theme;
 mod workspace;
 

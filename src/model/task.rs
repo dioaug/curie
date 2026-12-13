@@ -1,6 +1,8 @@
 use std::ops::{Index, IndexMut};
 use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     All,
@@ -18,11 +20,14 @@ impl Filter {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Task {
     pub text: String,
     // Private so `completed_at` can't fall out of step with it.
     done: bool,
+    /// Only means something while the app runs: a loaded task has none, as a
+    /// task that started out done.
+    #[serde(skip)]
     completed_at: Option<Instant>,
 }
 
@@ -56,7 +61,8 @@ impl Task {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Tasks {
     tasks: Vec<Task>,
 }
@@ -273,5 +279,22 @@ mod tests {
         assert_eq!(list.count(Filter::All), 3);
         assert_eq!(list.count(Filter::InProgress), 2);
         assert_eq!(list.count(Filter::Done), 1);
+    }
+
+    #[test]
+    fn tasks_are_saved_as_a_list_without_completed_at() {
+        let mut list = tasks(&["a", "b"]);
+        list[1].set_done(true);
+        let json = serde_json::to_value(&list).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!([
+                { "text": "a", "done": false },
+                { "text": "b", "done": true },
+            ])
+        );
+        let loaded: Tasks = serde_json::from_value(json).unwrap();
+        assert_eq!(texts(&loaded), ["a", "b"]);
+        assert!(loaded[1].is_done() && loaded[1].completed_at().is_none());
     }
 }

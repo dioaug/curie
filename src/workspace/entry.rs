@@ -4,6 +4,7 @@ use super::views::board::BoardView;
 use super::views::task_list::TaskListView;
 use super::views::type_picker::TypePicker;
 use crate::mode::WorkspaceMode;
+use crate::project::file::Content;
 
 /// One of the sidebar's items. Its title, icon and color are the user's to
 /// pick, so they belong to it rather than to its kind of view.
@@ -46,6 +47,26 @@ impl EntryView {
             EntryView::None(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),
             EntryView::Tasks(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),
             EntryView::Board(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),
+        }
+    }
+
+    /// What's saved of it. What's being typed isn't, till its edit ends.
+    pub fn content(&self, cx: &App) -> Content {
+        match self {
+            EntryView::None(_) => Content::None {},
+            EntryView::Tasks(view) => Content::Tasks {
+                tasks: view.read(cx).tasks().clone(),
+            },
+            EntryView::Board(view) => Content::Board(view.read(cx).board().clone()),
+        }
+    }
+
+    /// Keeps what's being typed, as if its edit ended.
+    pub fn stop_typing(&self, cx: &mut App) {
+        match self {
+            EntryView::None(_) => {}
+            EntryView::Tasks(view) => view.update(cx, |view, cx| view.stop_typing(cx)),
+            EntryView::Board(view) => view.update(cx, |view, cx| view.stop_typing(cx)),
         }
     }
 

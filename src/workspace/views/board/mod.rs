@@ -214,10 +214,10 @@ impl BoardView {
             // Clicking outside the inputs leaves Edit or New mode, keeping
             // what was typed, as does anything that takes the keys away, as
             // in the task list.
-            cx.on_focus(&focus_handle, window, |this, _, cx| this.stop_editing(cx)),
+            cx.on_focus(&focus_handle, window, |this, _, cx| this.stop_typing(cx)),
             cx.on_focus_out(&focus_handle, window, |this, _, window, cx| {
                 if window.is_window_active() {
-                    this.stop_editing(cx);
+                    this.stop_typing(cx);
                 }
             }),
         ];
@@ -260,6 +260,10 @@ impl BoardView {
     pub fn set_workspace_mode(&mut self, mode: Option<WorkspaceMode>, cx: &mut Context<Self>) {
         self.workspace_mode = mode;
         cx.notify();
+    }
+
+    pub fn board(&self) -> &Board {
+        &self.board
     }
 
     pub fn card(&self, column: usize, card: usize) -> Option<&Card> {
@@ -589,7 +593,7 @@ impl BoardView {
         reveal(scroll, self.new_at, new_item_bounds(scroll, self.new_at, gap, axis), axis);
     }
 
-    fn stop_editing(&mut self, cx: &mut Context<Self>) {
+    pub fn stop_typing(&mut self, cx: &mut Context<Self>) {
         if self.mode.is_typing() {
             self.save_typing(cx);
             self.mode = Mode::Normal;

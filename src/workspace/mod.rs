@@ -1,6 +1,7 @@
 mod command_list;
 pub mod command_palette;
 mod entry;
+mod opening;
 mod saving;
 mod test_dialog;
 pub mod views;
@@ -30,6 +31,7 @@ use crate::project::file::{Content, ProjectInfo, SavedEntry};
 use crate::project::store::{Saver, to_bytes};
 use command_palette::{CommandPalette, Dismiss, RunCommand};
 use entry::{Entry, EntryView};
+pub use opening::window_title;
 use test_dialog::TestDialog;
 use views::board::card_dialog::CardDialog;
 use views::board::{BoardView, ShowCard};
@@ -106,6 +108,7 @@ impl Workspace {
                 |this, _, command: &RunCommand, window, cx| {
                     this.set_mode(None, window, cx);
                     match command.run {
+                        Run::OpenProject => this.pick_project(window, cx),
                         Run::TestDialog => {
                             let (title, content) =
                                 (command.value("title"), command.value("content"));

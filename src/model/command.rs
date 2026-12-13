@@ -12,6 +12,7 @@ pub struct Command {
 /// command, which can be renamed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Run {
+    OpenProject,
     NewEntry,
     FilterTasks,
     ClearDone,
@@ -166,6 +167,13 @@ pub fn parse_args(command: &Command, rest: &str) -> Vec<(usize, String)> {
 /// Examples to lay the command list out with: only the tests run yet.
 pub fn sample_commands() -> Vec<Command> {
     vec![
+        Command {
+            name: "project open",
+            description: "Open a project file, in place of this one",
+            args: &[],
+            group: "Project",
+            run: Run::OpenProject,
+        },
         Command {
             name: "sidebar new",
             description: "Add an entry to the sidebar",

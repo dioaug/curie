@@ -16,7 +16,7 @@ use components::text_input;
 use gpui::{
     App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
 };
-use workspace::Workspace;
+use workspace::{Workspace, window_title};
 
 const APP_TITLE: &str = "Curie";
 
@@ -40,8 +40,8 @@ fn main() {
         })
         .detach();
 
-        let opened = project::open_default();
-        let title = format!("{APP_TITLE} — {}", opened.file.project.name);
+        let opened = project::open_at_start();
+        let title = window_title(&opened.file.project);
         let bounds = Bounds::centered(None, size(px(380.), px(500.)), cx);
         cx.open_window(
             WindowOptions {

@@ -109,7 +109,7 @@ pub fn sidebar(
 /// is Muted, white while hovered, selected or under the cursor. The icon and
 /// its box are tinted with `color`; without one, the accent while selected
 /// and its list has the keys, or else the label's color.
-fn nav_button(
+pub fn nav_button(
     id: impl Into<ElementId>,
     icon: Option<SharedString>,
     color: Option<u32>,
@@ -133,7 +133,7 @@ fn nav_button(
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
-struct NavButton {
+pub struct NavButton {
     id: ElementId,
     icon: Option<SharedString>,
     color: Option<u32>,
@@ -155,7 +155,7 @@ impl NavButton {
     }
 
     /// Outlined, like the task list's cursor.
-    fn cursor(mut self, cursor: bool) -> Self {
+    pub fn cursor(mut self, cursor: bool) -> Self {
         self.cursor = cursor;
         self
     }
@@ -187,7 +187,10 @@ impl NavButton {
         self
     }
 
-    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_click = Some(Box::new(handler));
         self
     }

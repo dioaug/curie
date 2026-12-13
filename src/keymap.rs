@@ -21,6 +21,7 @@ use crate::workspace::views::board::{
     NextCardField, NextColumn, OpenCard, PrevCardField, PrevColumn,
 };
 use crate::workspace::views::task_list::{MoveTaskDown, MoveTaskUp, ToggleDone};
+use crate::workspace::views::type_picker::PickType;
 use crate::workspace::{CommandMode, OpenEntry, ToggleSwitchMode};
 
 /// Call once at startup.
@@ -119,6 +120,16 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", OpenEntry, Some(SWITCH)),
         KeyBinding::new("space", OpenEntry, Some(SWITCH)),
         KeyBinding::new("escape", Cancel, Some(SWITCH)),
+        KeyBinding::new("j", MoveDown, Some("TypePicker")),
+        KeyBinding::new("down", MoveDown, Some("TypePicker")),
+        KeyBinding::new("ctrl-j", MoveDown, Some("TypePicker")),
+        KeyBinding::new("k", MoveUp, Some("TypePicker")),
+        KeyBinding::new("up", MoveUp, Some("TypePicker")),
+        KeyBinding::new("ctrl-k", MoveUp, Some("TypePicker")),
+        KeyBinding::new("g", MoveToTop, Some("TypePicker")),
+        KeyBinding::new("shift-g", MoveToBottom, Some("TypePicker")),
+        KeyBinding::new("enter", PickType, Some("TypePicker")),
+        KeyBinding::new("space", PickType, Some("TypePicker")),
         KeyBinding::new("escape", Cancel, Some("TaskList")),
         KeyBinding::new("j", MoveDown, Some(TASK_LIST)),
         KeyBinding::new("down", MoveDown, Some(TASK_LIST)),
@@ -224,6 +235,7 @@ mod tests {
     /// A new sidebar item's title being typed.
     const NEW_TITLE: &[&str] = &["Workspace mode=new", "TextInput"];
     const BOARD: &[&str] = &["Workspace", "Board tab=cards mode=normal"];
+    const TYPE_PICKER: &[&str] = &["Workspace", "TypePicker"];
     const BOARD_COLUMNS: &[&str] = &["Workspace", "Board tab=columns mode=normal"];
     const BOARD_VISUAL: &[&str] = &["Workspace", "Board tab=cards mode=visual"];
     const BOARD_COLUMNS_VISUAL: &[&str] = &["Workspace", "Board tab=columns mode=visual"];
@@ -275,6 +287,14 @@ mod tests {
         assert!(runs("j", VISUAL, &MoveDown));
         assert!(runs("j", SWITCH, &MoveDown));
         assert!(runs("j", BOARD, &MoveDown));
+        assert!(runs("j", TYPE_PICKER, &MoveDown));
+    }
+
+    #[test]
+    fn enter_and_space_pick_the_view_type() {
+        assert!(runs("enter", TYPE_PICKER, &PickType));
+        assert!(runs("space", TYPE_PICKER, &PickType));
+        assert!(runs(":", TYPE_PICKER, &CommandMode));
     }
 
     #[test]

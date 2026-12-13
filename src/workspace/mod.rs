@@ -18,7 +18,7 @@ use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::sidebar::{SidebarItem, sidebar};
 use crate::mode::WorkspaceMode;
-use crate::model::board::sample_board;
+use crate::model::board::{Board, sample_board};
 use crate::model::command::{Run, sample_commands};
 use crate::model::task::{Tasks, sample_tasks};
 use command_palette::{CommandPalette, Dismiss, RunCommand};
@@ -27,6 +27,7 @@ use test_dialog::TestDialog;
 use views::board::card_dialog::CardDialog;
 use views::board::{BoardView, ShowCard};
 use views::task_list::TaskListView;
+use views::type_picker::{Picked, TypePicker, ViewType};
 
 actions!(
     workspace,
@@ -121,15 +122,7 @@ impl Workspace {
                     this.set_mode(None, window, cx);
                 },
             ),
-            cx.subscribe_in(
-                &board,
-                window,
-                |this, board, card: &ShowCard, window, cx| {
-                    let (board, column, card) = (board.clone(), card.column, card.card);
-                    let dialog = cx.new(|cx| CardDialog::new(board, column, card, window, cx));
-                    this.open_dialog(dialog, window, cx);
-                },
-            ),
+            Self::show_cards(&board, window, cx),
             cx.subscribe_in(&title_editor, window, |this, _, _: &Submit, window, cx| {
                 this.finish_title(window, cx);
             }),
@@ -181,6 +174,18 @@ impl Workspace {
             dialog: None,
             _subscriptions,
         }
+    }
+
+    fn show_cards(
+        board: &Entity<BoardView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(board, window, |this, board, card: &ShowCard, window, cx| {
+            let (board, column, card) = (board.clone(), card.column, card.card);
+            let dialog = cx.new(|cx| CardDialog::new(board, column, card, window, cx));
+            this.open_dialog(dialog, window, cx);
+        })
     }
 
     /// Shows `view` over everything, and gives it the keys. It draws itself
@@ -328,12 +333,18 @@ impl Workspace {
         }
     }
 
-    /// A new, empty task list, at `editing`, opened.
+    /// A new entry, at `editing`, opened, which asks for its view's type.
     fn add_entry(&mut self, title: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let index = self.editing.min(self.entries.len());
-        let view =
-            EntryView::Tasks(cx.new(|cx| TaskListView::new(Tasks::new(Vec::new()), window, cx)));
-        view.set_title(title.clone(), cx);
+        let picker = cx.new(TypePicker::new);
+        self._subscriptions.push(cx.subscribe_in(
+            &picker,
+            window,
+            |this, picker, &Picked(view_type), window, cx| {
+                this.give_type(picker, view_type, window, cx)
+            },
+        ));
+        let view = EntryView::None(picker);
         self.entries.insert(
             index,
             Entry {
@@ -347,6 +358,42 @@ impl Workspace {
         self.next_id += 1;
         self.sidebar_selected = index;
         self.sidebar_cursor = index;
+    }
+
+    /// Replaces `picker`'s entry's view with an empty one of `view_type`.
+    fn give_type(
+        &mut self,
+        picker: &Entity<TypePicker>,
+        view_type: ViewType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(i) = self
+            .entries
+            .iter()
+            .position(|entry| matches!(&entry.view, EntryView::None(view) if view == picker))
+        else {
+            return;
+        };
+        let view = match view_type {
+            ViewType::Tasks => EntryView::Tasks(
+                cx.new(|cx| TaskListView::new(Tasks::new(Vec::new()), window, cx)),
+            ),
+            ViewType::Board => {
+                let board =
+                    cx.new(|cx| BoardView::new(Board { columns: Vec::new() }, window, cx));
+                self._subscriptions.push(Self::show_cards(&board, window, cx));
+                EntryView::Board(board)
+            }
+        };
+        view.set_title(self.entries[i].title.clone(), cx);
+        view.set_workspace_mode(self.mode, cx);
+        // The picker had the keys: the new view takes them.
+        if i == self.sidebar_selected && self.mode.is_none() {
+            window.focus(&view.focus_handle(cx));
+        }
+        self.entries[i].view = view;
+        cx.notify();
     }
 
     /// Opens the sidebar's item `i`, which takes the keys: that ends Switch

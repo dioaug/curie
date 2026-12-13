@@ -2,6 +2,7 @@ use gpui::{AnyView, App, Entity, FocusHandle, Focusable, SharedString};
 
 use super::views::board::BoardView;
 use super::views::task_list::TaskListView;
+use super::views::type_picker::TypePicker;
 use crate::mode::WorkspaceMode;
 
 /// One of the sidebar's items. Its title, icon and color are the user's to
@@ -16,6 +17,8 @@ pub struct Entry {
 }
 
 pub enum EntryView {
+    /// Not given a type yet.
+    None(Entity<TypePicker>),
     Tasks(Entity<TaskListView>),
     Board(Entity<BoardView>),
 }
@@ -23,6 +26,7 @@ pub enum EntryView {
 impl EntryView {
     pub fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self {
+            EntryView::None(view) => view.focus_handle(cx),
             EntryView::Tasks(view) => view.focus_handle(cx),
             EntryView::Board(view) => view.focus_handle(cx),
         }
@@ -30,6 +34,8 @@ impl EntryView {
 
     pub fn set_title(&self, title: SharedString, cx: &mut App) {
         match self {
+            // It shows what it asks rather than the entry's title.
+            EntryView::None(_) => {}
             EntryView::Tasks(view) => view.update(cx, |view, cx| view.set_title(title, cx)),
             EntryView::Board(view) => view.update(cx, |view, cx| view.set_title(title, cx)),
         }
@@ -37,6 +43,7 @@ impl EntryView {
 
     pub fn set_workspace_mode(&self, mode: Option<WorkspaceMode>, cx: &mut App) {
         match self {
+            EntryView::None(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),
             EntryView::Tasks(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),
             EntryView::Board(view) => view.update(cx, |view, cx| view.set_workspace_mode(mode, cx)),
         }
@@ -44,6 +51,7 @@ impl EntryView {
 
     pub fn to_any_view(&self) -> AnyView {
         match self {
+            EntryView::None(view) => view.clone().into(),
             EntryView::Tasks(view) => view.clone().into(),
             EntryView::Board(view) => view.clone().into(),
         }

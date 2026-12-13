@@ -48,6 +48,7 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some(title.into()),
+                    appears_transparent: layout::title_bar::TITLE_BAR,
                     ..Default::default()
                 }),
                 ..Default::default()

@@ -9,7 +9,7 @@ pub mod views;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, Context, DismissEvent, Entity, FocusHandle, Focusable, KeyContext, ManagedView,
+    AnyView, Context, DismissEvent, Div, Entity, FocusHandle, Focusable, KeyContext, ManagedView,
     MouseButton, SharedString, Subscription, Task, Window, actions, div, prelude::*,
 };
 
@@ -20,8 +20,9 @@ use crate::assets::{PLACEHOLDER_ICON, entry_icon_path};
 use crate::components::dialog::Dialog;
 use crate::components::notice::{Notice, Notices};
 use crate::components::text_input::{Submit, TextInput};
-use crate::layout::app_wrapper::app_wrapper;
+use crate::layout::app_wrapper::{app_body, app_wrapper, view_area};
 use crate::layout::sidebar::{SidebarItem, sidebar};
+use crate::layout::title_bar::{TITLE_BAR, title_bar};
 use crate::mode::WorkspaceMode;
 use crate::model::board::Board;
 use crate::model::command::{Run, commands};
@@ -609,6 +610,24 @@ impl Render for Workspace {
                     }
                 }),
             )
+            .when(TITLE_BAR, |d| {
+                // The window's own title, with the app's name, is for the
+                // taskbar.
+                d.child(title_bar(self.project.name.clone()))
+            })
+            .child(self.render_body(command_area, open_dialog, cx))
+    }
+}
+
+impl Workspace {
+    /// The sidebar and the open view, with what lies over them.
+    fn render_body(
+        &self,
+        command_area: Dialog,
+        open_dialog: Option<Div>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        app_body()
             .child({
                 let editing = (self.mode == Some(WorkspaceMode::Edit)).then_some(self.editing);
                 let items = self
@@ -641,7 +660,7 @@ impl Render for Workspace {
                     },
                 )
             })
-            .child(self.open_view().to_any_view())
+            .child(view_area().child(self.open_view().to_any_view()))
             // Last child, so it paints (and takes clicks) above everything else.
             .when(self.mode == Some(WorkspaceMode::Command), |d| {
                 d.child(command_area)

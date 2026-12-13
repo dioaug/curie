@@ -1,27 +1,33 @@
 mod command_list;
 pub mod command_palette;
 mod entry;
+mod saving;
 mod test_dialog;
 pub mod views;
 
+use std::sync::Arc;
+
 use gpui::{
     AnyView, Context, DismissEvent, Entity, FocusHandle, Focusable, KeyContext, ManagedView,
-    MouseButton, SharedString, Subscription, Window, actions, div, prelude::*,
+    MouseButton, SharedString, Subscription, Task, Window, actions, div, prelude::*,
 };
 
 use crate::actions::{
     Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
 };
-use crate::assets::PLACEHOLDER_ICON;
+use crate::assets::{PLACEHOLDER_ICON, entry_icon_path};
 use crate::components::dialog::Dialog;
 use crate::components::notice::{Notice, Notices};
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::sidebar::{SidebarItem, sidebar};
 use crate::mode::WorkspaceMode;
-use crate::model::board::{Board, sample_board};
+use crate::model::board::Board;
 use crate::model::command::{Run, sample_commands};
-use crate::model::task::{Tasks, sample_tasks};
+use crate::model::task::Tasks;
+use crate::project::Opened;
+use crate::project::file::{Content, ProjectInfo, SavedEntry};
+use crate::project::store::{Saver, to_bytes};
 use command_palette::{CommandPalette, Dismiss, RunCommand};
 use entry::{Entry, EntryView};
 use test_dialog::TestDialog;
@@ -61,6 +67,16 @@ pub struct Workspace {
     /// Over everything, with the keys, until it's closed.
     dialog: Option<OpenDialog>,
     notices: Entity<Notices>,
+    /// Kept as it was given, but for `modified_at`, which follows the saves.
+    project: ProjectInfo,
+    /// `None` while the project mustn't be saved.
+    saver: Option<Arc<Saver>>,
+    /// What was last written, to tell whether there's anything new to save.
+    last_written: Option<Vec<u8>>,
+    /// How many saves have been made: each save's number.
+    saves: u64,
+    /// The save waiting for changes to stop; dropping it cancels it.
+    pending_save: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -71,35 +87,18 @@ struct OpenDialog {
 }
 
 impl Workspace {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(opened: Opened, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Opened {
+            file,
+            saver,
+            on_disk,
+            error,
+        } = opened;
         let focus_handle = cx.focus_handle();
         let command_palette = cx.new(|cx| CommandPalette::new(sample_commands(), window, cx));
         let command_focus = command_palette.focus_handle(cx);
         let title_editor = cx.new(|cx| TextInput::new("Title", cx).plain());
         let title_focus = title_editor.focus_handle(cx);
-        let board = cx.new(|cx| BoardView::new(sample_board(), window, cx));
-        let entries = vec![
-            Entry {
-                id: 0,
-                title: "Tasks".into(),
-                icon: PLACEHOLDER_ICON.into(),
-                color: None,
-                view: EntryView::Tasks(cx.new(|cx| TaskListView::new(sample_tasks(), window, cx))),
-            },
-            Entry {
-                id: 1,
-                title: "Board".into(),
-                icon: PLACEHOLDER_ICON.into(),
-                color: None,
-                view: EntryView::Board(board.clone()),
-            },
-        ];
-        for entry in &entries {
-            entry.view.set_title(entry.title.clone(), cx);
-        }
-        window.focus(&entries[0].view.focus_handle(cx));
-        let next_id = entries.len() as u64;
-
         let _subscriptions = vec![
             cx.subscribe_in(
                 &command_palette,
@@ -142,7 +141,6 @@ impl Workspace {
                     this.set_mode(None, window, cx);
                 },
             ),
-            Self::show_cards(&board, window, cx),
             cx.subscribe_in(&title_editor, window, |this, _, _: &Submit, window, cx| {
                 this.finish_title(window, cx);
             }),
@@ -177,23 +175,107 @@ impl Workspace {
                     window.focus(&this.open_view().focus_handle(cx));
                 }
             }),
+            cx.on_app_quit(|this, cx| {
+                this.save_before_closing(cx);
+                async {}
+            }),
         ];
+        // Closing the last window releases the workspace before the app
+        // quits, so the quit above would find it gone.
+        cx.on_release(|this, cx| this.save_before_closing(cx))
+            .detach();
 
-        Self {
+        let mut this = Self {
             focus_handle,
             command_palette,
             title_editor,
             editing: 0,
             after_edit: None,
-            next_id,
+            next_id: file.next_id,
             mode: None,
             sidebar_selected: 0,
             sidebar_cursor: 0,
             sidebar_compact: true,
-            entries,
+            entries: Vec::new(),
             dialog: None,
             notices: cx.new(|_| Notices::new()),
+            project: file.project,
+            saver,
+            last_written: None,
+            saves: 0,
+            pending_save: None,
             _subscriptions,
+        };
+        for saved in file.entries {
+            let entry = this.restore_entry(saved, window, cx);
+            this.entries.push(entry);
+        }
+        // A file edited by hand can leave the ids out of step.
+        let past_ids = this.entries.iter().map(|entry| entry.id + 1).max();
+        this.next_id = this.next_id.max(past_ids.unwrap_or(0));
+        if this.entries.is_empty() {
+            this.editing = 0;
+            this.add_entry("Untitled".into(), window, cx);
+        }
+        window.focus(&this.open_view().focus_handle(cx));
+        if on_disk {
+            this.last_written = Some(to_bytes(&this.snapshot(cx)));
+        } else {
+            this.save_soon(cx);
+        }
+        if let Some(error) = error {
+            this.show_notice(Notice::error(error.title).detail(error.detail), cx);
+        }
+        this
+    }
+
+    fn restore_entry(
+        &mut self,
+        saved: SavedEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entry {
+        let title: SharedString = saved.title.into();
+        let view = self.make_view(saved.content, window, cx);
+        view.set_title(title.clone(), cx);
+        Entry {
+            id: saved.id,
+            title,
+            icon: entry_icon_path(&saved.icon).into(),
+            color: saved.color,
+            view,
+        }
+    }
+
+    fn make_view(
+        &mut self,
+        content: Content,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> EntryView {
+        match content {
+            Content::None {} => {
+                let picker = cx.new(TypePicker::new);
+                self._subscriptions.push(cx.subscribe_in(
+                    &picker,
+                    window,
+                    |this, picker, &Picked(view_type), window, cx| {
+                        this.give_type(picker, view_type, window, cx)
+                    },
+                ));
+                EntryView::None(picker)
+            }
+            Content::Tasks { tasks } => {
+                let tasks = cx.new(|cx| TaskListView::new(tasks, window, cx));
+                self._subscriptions.push(cx.observe(&tasks, |this, _, cx| this.save_soon(cx)));
+                EntryView::Tasks(tasks)
+            }
+            Content::Board(board) => {
+                let board = cx.new(|cx| BoardView::new(board, window, cx));
+                self._subscriptions.push(Self::show_cards(&board, window, cx));
+                self._subscriptions.push(cx.observe(&board, |this, _, cx| this.save_soon(cx)));
+                EntryView::Board(board)
+            }
         }
     }
 
@@ -356,20 +438,13 @@ impl Workspace {
             entry.title = title.clone();
             entry.view.set_title(title, cx);
         }
+        self.save_soon(cx);
     }
 
     /// A new entry, at `editing`, opened, which asks for its view's type.
     fn add_entry(&mut self, title: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let index = self.editing.min(self.entries.len());
-        let picker = cx.new(TypePicker::new);
-        self._subscriptions.push(cx.subscribe_in(
-            &picker,
-            window,
-            |this, picker, &Picked(view_type), window, cx| {
-                this.give_type(picker, view_type, window, cx)
-            },
-        ));
-        let view = EntryView::None(picker);
+        let view = self.make_view(Content::None {}, window, cx);
         self.entries.insert(
             index,
             Entry {
@@ -400,16 +475,13 @@ impl Workspace {
         else {
             return;
         };
-        let view = match view_type {
-            ViewType::Tasks => EntryView::Tasks(
-                cx.new(|cx| TaskListView::new(Tasks::new(Vec::new()), window, cx)),
-            ),
-            ViewType::Board => {
-                let board = cx.new(|cx| BoardView::new(Board::starter(), window, cx));
-                self._subscriptions.push(Self::show_cards(&board, window, cx));
-                EntryView::Board(board)
-            }
+        let content = match view_type {
+            ViewType::Tasks => Content::Tasks {
+                tasks: Tasks::default(),
+            },
+            ViewType::Board => Content::Board(Board::starter()),
         };
+        let view = self.make_view(content, window, cx);
         view.set_title(self.entries[i].title.clone(), cx);
         view.set_workspace_mode(self.mode, cx);
         // The picker had the keys: the new view takes them.
@@ -417,6 +489,7 @@ impl Workspace {
             window.focus(&view.focus_handle(cx));
         }
         self.entries[i].view = view;
+        self.save_soon(cx);
         cx.notify();
     }
 

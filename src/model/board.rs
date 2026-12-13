@@ -3,8 +3,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use super::hex_color;
-use super::task::{Filter, Task, Tasks};
-use crate::theme::colors;
+use super::task::{Filter, Tasks};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -252,138 +251,140 @@ pub fn join_runs(runs: &[CardRun]) -> Vec<CardRun> {
     joined
 }
 
-/// Some cards to lay the board out with.
-pub fn sample_board() -> Board {
-    fn card(
-        title: &str,
-        description: Option<&str>,
-        priority: Option<Priority>,
-        tasks: &[(&str, bool)],
-    ) -> Card {
-        let tasks = tasks
-            .iter()
-            .map(|&(text, done)| {
-                let mut task = Task::new(text);
-                task.set_done(done);
-                task
-            })
-            .collect();
-        Card {
-            title: title.to_owned(),
-            description: description.map(str::to_owned),
-            priority,
-            tasks: Tasks::new(tasks),
-        }
-    }
-    Board {
-        columns: vec![
-            Column {
-                title: "To Do".to_owned(),
-                color: None,
-                cards: vec![
-                    card(
-                        "Lorem ipsum dolor sit amet",
-                        Some("Consectetur adipiscing elit, sed do eiusmod tempor incididunt."),
-                        Some(Priority::Medium),
-                        &[
-                            ("Ut labore et dolore", false),
-                            ("Magna aliqua ut enim ad minim veniam", false),
-                        ],
-                    ),
-                    card(
-                        "Quis nostrud exercitation ullamco",
-                        None,
-                        None,
-                        &[("Laboris nisi ut aliquip", false)],
-                    ),
-                    card(
-                        "Duis aute irure dolor",
-                        None,
-                        Some(Priority::Medium),
-                        &[
-                            ("In reprehenderit", true),
-                            ("Voluptate velit esse", false),
-                            ("Cillum dolore", false),
-                            ("Eu fugiat nulla pariatur", false),
-                        ],
-                    ),
-                ],
-            },
-            Column {
-                title: "In Progress".to_owned(),
-                color: Some(0xfab387),
-                cards: vec![
-                    card(
-                        "Excepteur sint occaecat cupidatat",
-                        Some("Non proident, sunt in culpa qui officia deserunt mollit."),
-                        Some(Priority::High),
-                        &[
-                            ("Anim id est laborum", true),
-                            ("Curabitur pretium tincidunt", true),
-                            ("Nulla gravida orci a odio", true),
-                            ("Nullam varius turpis", false),
-                            ("Et commodo pharetra", false),
-                        ],
-                    ),
-                    card(
-                        "Integer in mauris eu nibh",
-                        None,
-                        Some(Priority::Medium),
-                        &[
-                            ("Euismod gravida", true),
-                            ("Duis ac tellus et risus", true),
-                            ("Vulputate vehicula", false),
-                            ("Donec lobortis risus", false),
-                            ("A elit etiam tempor", false),
-                        ],
-                    ),
-                    card(
-                        "Ut ullamcorper ligula eu tempor",
-                        None,
-                        Some(Priority::Low),
-                        &[
-                            ("Congue eros est", true),
-                            ("Euismod turpis id tincidunt", false),
-                            ("Sapien risus", false),
-                            ("A quam maecenas", false),
-                        ],
-                    ),
-                ],
-            },
-            Column {
-                title: "In Review".to_owned(),
-                color: Some(0x89dceb),
-                cards: vec![
-                    card(
-                        "Fermentum consequat mi",
-                        Some("Donec fermentum, pellentesque malesuada nulla a mi."),
-                        Some(Priority::Low),
-                        &[("Duis sapien sem", true), ("Aliquet nec commodo", true)],
-                    ),
-                    card(
-                        "Aliquam faucibus elit",
-                        None,
-                        None,
-                        &[
-                            ("Ut dictum aliquet", true),
-                            ("Felis nisl", true),
-                            ("Adipiscing sapien", true),
-                        ],
-                    ),
-                ],
-            },
-            Column {
-                title: "Done".to_owned(),
-                color: Some(colors::ACCENT),
-                cards: Vec::new(),
-            },
-        ],
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::task::Task;
+    use crate::theme::colors;
+
+    /// A board with every field filled in somewhere.
+    fn sample_board() -> Board {
+        fn card(
+            title: &str,
+            description: Option<&str>,
+            priority: Option<Priority>,
+            tasks: &[(&str, bool)],
+        ) -> Card {
+            let tasks = tasks
+                .iter()
+                .map(|&(text, done)| {
+                    let mut task = Task::new(text);
+                    task.set_done(done);
+                    task
+                })
+                .collect();
+            Card {
+                title: title.to_owned(),
+                description: description.map(str::to_owned),
+                priority,
+                tasks: Tasks::new(tasks),
+            }
+        }
+        Board {
+            columns: vec![
+                Column {
+                    title: "To Do".to_owned(),
+                    color: None,
+                    cards: vec![
+                        card(
+                            "Lorem ipsum dolor sit amet",
+                            Some("Consectetur adipiscing elit, sed do eiusmod tempor incididunt."),
+                            Some(Priority::Medium),
+                            &[
+                                ("Ut labore et dolore", false),
+                                ("Magna aliqua ut enim ad minim veniam", false),
+                            ],
+                        ),
+                        card(
+                            "Quis nostrud exercitation ullamco",
+                            None,
+                            None,
+                            &[("Laboris nisi ut aliquip", false)],
+                        ),
+                        card(
+                            "Duis aute irure dolor",
+                            None,
+                            Some(Priority::Medium),
+                            &[
+                                ("In reprehenderit", true),
+                                ("Voluptate velit esse", false),
+                                ("Cillum dolore", false),
+                                ("Eu fugiat nulla pariatur", false),
+                            ],
+                        ),
+                    ],
+                },
+                Column {
+                    title: "In Progress".to_owned(),
+                    color: Some(0xfab387),
+                    cards: vec![
+                        card(
+                            "Excepteur sint occaecat cupidatat",
+                            Some("Non proident, sunt in culpa qui officia deserunt mollit."),
+                            Some(Priority::High),
+                            &[
+                                ("Anim id est laborum", true),
+                                ("Curabitur pretium tincidunt", true),
+                                ("Nulla gravida orci a odio", true),
+                                ("Nullam varius turpis", false),
+                                ("Et commodo pharetra", false),
+                            ],
+                        ),
+                        card(
+                            "Integer in mauris eu nibh",
+                            None,
+                            Some(Priority::Medium),
+                            &[
+                                ("Euismod gravida", true),
+                                ("Duis ac tellus et risus", true),
+                                ("Vulputate vehicula", false),
+                                ("Donec lobortis risus", false),
+                                ("A elit etiam tempor", false),
+                            ],
+                        ),
+                        card(
+                            "Ut ullamcorper ligula eu tempor",
+                            None,
+                            Some(Priority::Low),
+                            &[
+                                ("Congue eros est", true),
+                                ("Euismod turpis id tincidunt", false),
+                                ("Sapien risus", false),
+                                ("A quam maecenas", false),
+                            ],
+                        ),
+                    ],
+                },
+                Column {
+                    title: "In Review".to_owned(),
+                    color: Some(0x89dceb),
+                    cards: vec![
+                        card(
+                            "Fermentum consequat mi",
+                            Some("Donec fermentum, pellentesque malesuada nulla a mi."),
+                            Some(Priority::Low),
+                            &[("Duis sapien sem", true), ("Aliquet nec commodo", true)],
+                        ),
+                        card(
+                            "Aliquam faucibus elit",
+                            None,
+                            None,
+                            &[
+                                ("Ut dictum aliquet", true),
+                                ("Felis nisl", true),
+                                ("Adipiscing sapien", true),
+                            ],
+                        ),
+                    ],
+                },
+                Column {
+                    title: "Done".to_owned(),
+                    color: Some(colors::ACCENT),
+                    cards: Vec::new(),
+                },
+            ],
+        }
+    }
 
     fn titles(board: &Board, column: usize) -> Vec<&str> {
         board.columns[column]

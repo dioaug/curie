@@ -40,17 +40,19 @@ fn main() {
         })
         .detach();
 
+        let opened = project::open_default();
+        let title = format!("{APP_TITLE} — {}", opened.file.project.name);
         let bounds = Bounds::centered(None, size(px(380.), px(500.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(APP_TITLE.into()),
+                    title: Some(title.into()),
                     ..Default::default()
                 }),
                 ..Default::default()
             },
-            |window, cx| cx.new(|cx| Workspace::new(window, cx)),
+            |window, cx| cx.new(|cx| Workspace::new(opened, window, cx)),
         )
         .unwrap();
         cx.activate(true);

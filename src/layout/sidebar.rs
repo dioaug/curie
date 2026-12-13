@@ -10,7 +10,7 @@ use super::main_content::ROOT_PADDING;
 use crate::components::checkbox::pending_square;
 use crate::components::tooltip::{Tooltip, TooltipDirection};
 use crate::theme::BORDER_WIDTH;
-use crate::theme::colors::{ACCENT, NEW_MODE, selection, surface, text};
+use crate::theme::colors::{ACCENT, NEW_MODE, SWITCH_MODE, selection, surface, text};
 
 const SIDEBAR_WIDTH: Pixels = px(320.);
 
@@ -68,6 +68,7 @@ pub fn sidebar(
                 .selected(i == selected)
                 .cursor(cursor == Some(i))
                 .focused(cursor.is_some())
+                .accent(SWITCH_MODE)
                 .compact(compact)
                 .editor(item.editor)
                 .on_click({
@@ -107,7 +108,7 @@ pub fn sidebar(
 /// A button with a label and, at its left, a box for an icon (an svg's asset
 /// path; the box is empty without one). It fills its parent's width. Its text
 /// is Muted, white while hovered, selected or under the cursor. The icon and
-/// its box are tinted with `color`; without one, the accent while selected
+/// its box are tinted with `color`; without one, its accent while selected
 /// and its list has the keys, or else the label's color.
 pub fn nav_button(
     id: impl Into<ElementId>,
@@ -123,6 +124,7 @@ pub fn nav_button(
         selected: false,
         cursor: false,
         focused: false,
+        accent: ACCENT,
         compact: false,
         editor: None,
         pending: false,
@@ -141,6 +143,7 @@ pub struct NavButton {
     selected: bool,
     cursor: bool,
     focused: bool,
+    accent: u32,
     compact: bool,
     editor: Option<AnyElement>,
     pending: bool,
@@ -164,6 +167,13 @@ impl NavButton {
     /// task list's is behind the command input.
     fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
+        self
+    }
+
+    /// The color of its cursor, and of its selection while its list has the
+    /// keys; `ACCENT` by default.
+    fn accent(mut self, accent: u32) -> Self {
+        self.accent = accent;
         self
     }
 
@@ -209,7 +219,7 @@ impl RenderOnce for NavButton {
         };
         let color = match self.color {
             Some(color) => color,
-            None if self.selected && self.focused => ACCENT,
+            None if self.selected && self.focused => self.accent,
             None => text_color,
         };
         let tooltip_id = ElementId::NamedChild(Box::new(self.id.clone()), "tooltip".into());
@@ -253,7 +263,9 @@ impl RenderOnce for NavButton {
             })
             .border_color(if self.pending {
                 rgb(NEW_MODE).into()
-            } else if self.cursor || editing {
+            } else if self.cursor {
+                rgb(self.accent).into()
+            } else if editing {
                 rgb(ACCENT).into()
             } else if self.selected && !self.focused {
                 rgb(surface::BORDER_MUTED).into()
@@ -265,7 +277,7 @@ impl RenderOnce for NavButton {
                     d.bg(rgb(surface::SUNKEN))
                 } else if self.selected {
                     d.bg(rgba(if self.focused {
-                        selection::BG
+                        self.accent << 8 | selection::BG & 0xff
                     } else {
                         selection::MUTED
                     }))
@@ -325,7 +337,7 @@ impl RenderOnce for NavButton {
                 .arrow(false)
                 .open(self.focused);
             let tooltip = if self.cursor {
-                tooltip.color(ACCENT)
+                tooltip.color(self.accent)
             } else {
                 tooltip
             };

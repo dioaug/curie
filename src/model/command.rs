@@ -13,9 +13,6 @@ pub struct Command {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Run {
     OpenProject,
-    NewEntry,
-    FilterTasks,
-    ClearDone,
     TestDialog,
     TestNotice,
 }
@@ -29,6 +26,7 @@ pub struct Arg {
 
 pub enum ArgKind {
     Text,
+    #[allow(dead_code, reason = "no command takes a number yet")]
     Number,
     Choice(&'static [&'static str]),
 }
@@ -164,8 +162,7 @@ pub fn parse_args(command: &Command, rest: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// Examples to lay the command list out with: only the tests run yet.
-pub fn sample_commands() -> Vec<Command> {
+pub fn commands() -> Vec<Command> {
     vec![
         Command {
             name: "project open",
@@ -173,56 +170,6 @@ pub fn sample_commands() -> Vec<Command> {
             args: &[],
             group: "Project",
             run: Run::OpenProject,
-        },
-        Command {
-            name: "sidebar new",
-            description: "Add an entry to the sidebar",
-            args: &[
-                Arg {
-                    name: "title",
-                    description: "What the sidebar shows",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                Arg {
-                    name: "icon",
-                    description: "An icon's name",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-                Arg {
-                    name: "color",
-                    description: "The icon's color",
-                    kind: ArgKind::Choice(&["green", "blue", "purple", "yellow", "red"]),
-                    optional: true,
-                },
-            ],
-            group: "Workspace",
-            run: Run::NewEntry,
-        },
-        Command {
-            name: "task filter",
-            description: "Show only some of the tasks",
-            args: &[Arg {
-                name: "status",
-                description: "Which tasks to show",
-                kind: ArgKind::Choice(&["all", "in-progress", "done"]),
-                optional: false,
-            }],
-            group: "Tasks",
-            run: Run::FilterTasks,
-        },
-        Command {
-            name: "task clear",
-            description: "Delete the done tasks",
-            args: &[Arg {
-                name: "before",
-                description: "Only those done at least this many days ago",
-                kind: ArgKind::Number,
-                optional: true,
-            }],
-            group: "Tasks",
-            run: Run::ClearDone,
         },
         Command {
             name: "dialog test",
@@ -292,7 +239,7 @@ mod tests {
             description: "",
             args,
             group: "",
-            run: Run::NewEntry,
+            run: Run::OpenProject,
         }
     }
 

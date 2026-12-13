@@ -24,7 +24,7 @@ use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::sidebar::{SidebarItem, sidebar};
 use crate::mode::WorkspaceMode;
 use crate::model::board::Board;
-use crate::model::command::{Run, sample_commands};
+use crate::model::command::{Run, commands};
 use crate::model::task::Tasks;
 use crate::project::Opened;
 use crate::project::file::{Content, ProjectInfo, SavedEntry};
@@ -97,7 +97,7 @@ impl Workspace {
             error,
         } = opened;
         let focus_handle = cx.focus_handle();
-        let command_palette = cx.new(|cx| CommandPalette::new(sample_commands(), window, cx));
+        let command_palette = cx.new(|cx| CommandPalette::new(commands(), window, cx));
         let command_focus = command_palette.focus_handle(cx);
         let title_editor = cx.new(|cx| TextInput::new("Title", cx).plain());
         let title_focus = title_editor.focus_handle(cx);
@@ -133,7 +133,6 @@ impl Workspace {
                             };
                             this.show_notice(notice, cx);
                         }
-                        Run::NewEntry | Run::FilterTasks | Run::ClearDone => {}
                     }
                 },
             ),

@@ -7,7 +7,7 @@ pub mod store;
 use std::sync::Arc;
 
 use file::{ProjectFile, new_project};
-use store::{Saver, default_path, load};
+use store::{Saver, backup_path, default_path, load};
 
 /// A project to show, and how to save it.
 pub struct Opened {
@@ -26,7 +26,7 @@ pub struct OpenError {
 
 /// The project at `default_path`, or a new one there when there's none. A
 /// file that won't load isn't saved over, so it can be fixed by hand or
-/// restored from its `.bak`: a new project is shown instead, unsaved.
+/// restored from its backup: a new project is shown instead, unsaved.
 pub fn open_default() -> Opened {
     let unsaved = |error| Opened {
         file: new_project(),
@@ -40,16 +40,17 @@ pub fn open_default() -> Opened {
             detail: "There's no home folder to keep the project in.".to_owned(),
         });
     };
+    let saver = || Some(Arc::new(Saver::new(path.clone(), backup_path(&path))));
     match load(&path) {
         Ok(Some(file)) => Opened {
             file,
-            saver: Some(Arc::new(Saver::new(path))),
+            saver: saver(),
             on_disk: true,
             error: None,
         },
         Ok(None) => Opened {
             file: new_project(),
-            saver: Some(Arc::new(Saver::new(path))),
+            saver: saver(),
             on_disk: false,
             error: None,
         },

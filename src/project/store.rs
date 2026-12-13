@@ -14,6 +14,25 @@ pub fn default_path() -> Option<PathBuf> {
     Some(documents.join("curie-projects").join(format!("{NEW_PROJECT_NAME}.curie")))
 }
 
+/// Where the last version of the project at `path` is kept, out of the user's
+/// folder. The name is the project's, so it can be found by hand, with a hash
+/// of its path, so two projects with one name don't share a backup. It stays
+/// a `.curie`, so it can be opened to restore it.
+pub fn backup_path(path: &Path) -> Option<PathBuf> {
+    let stem = path.file_stem()?.to_string_lossy();
+    let hash = fnv1a(path.as_os_str().as_encoded_bytes()) as u32;
+    let name = format!("{stem}-{hash:08x}.curie");
+    Some(dirs::data_local_dir()?.join("curie").join("backups").join(name))
+}
+
+/// Rather than std's hasher, which may change between Rust versions and so
+/// lose the backups' names.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
 #[derive(Debug)]
 pub enum LoadError {
     Read(io::Error),
@@ -67,14 +86,16 @@ pub fn to_bytes(file: &ProjectFile) -> Vec<u8> {
 /// Writes one project's file, from any thread.
 pub struct Saver {
     path: PathBuf,
+    backup: Option<PathBuf>,
     /// The latest save written.
     written: Mutex<u64>,
 }
 
 impl Saver {
-    pub fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf, backup: Option<PathBuf>) -> Self {
         Self {
             path,
+            backup,
             written: Mutex::new(0),
         }
     }
@@ -90,7 +111,7 @@ impl Saver {
         if save <= *written {
             return Ok(());
         }
-        write_safely(&self.path, bytes)?;
+        write_safely(&self.path, self.backup.as_deref(), bytes)?;
         *written = save;
         Ok(())
     }
@@ -98,9 +119,9 @@ impl Saver {
 
 /// A crash leaves the old file or the new one, never half of one: the new
 /// one is written beside it, then renamed over it, which is atomic on one
-/// filesystem. The old one is copied to `.bak` first, rather than renamed,
+/// filesystem. The old one is copied to `backup` first, rather than moved,
 /// so there's no moment without the file.
-fn write_safely(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn write_safely(path: &Path, backup: Option<&Path>, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -108,10 +129,21 @@ fn write_safely(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(&temp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
-    if path.exists() {
-        fs::copy(path, with_suffix(path, ".bak"))?;
+    if let Some(backup) = backup
+        && path.exists()
+    {
+        // A backup that can't be made mustn't stop the save, which is what
+        // keeps the user's work.
+        let _ = back_up(path, backup);
     }
     fs::rename(&temp, path)
+}
+
+fn back_up(path: &Path, backup: &Path) -> io::Result<()> {
+    if let Some(dir) = backup.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::copy(path, backup).map(|_| ())
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -168,23 +200,46 @@ mod tests {
     }
 
     #[test]
-    fn saving_keeps_the_last_file_as_bak() {
+    fn saving_keeps_the_last_file_as_the_backup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("curie").join("project.curie");
-        let saver = Saver::new(path.clone());
+        let backup = dir.path().join("backups").join("project.curie");
+        let saver = Saver::new(path.clone(), Some(backup.clone()));
         saver.write(1, b"first").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert!(!backup.exists());
         saver.write(2, b"second").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"second");
-        assert_eq!(fs::read(with_suffix(&path, ".bak")).unwrap(), b"first");
+        assert_eq!(fs::read(&backup).unwrap(), b"first");
         assert!(!with_suffix(&path, ".tmp").exists());
+    }
+
+    #[test]
+    fn a_backup_that_can_t_be_made_doesn_t_stop_the_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.curie");
+        let blocked = dir.path().join("a file");
+        fs::write(&blocked, b"").unwrap();
+        let saver = Saver::new(path.clone(), Some(blocked.join("project.curie")));
+        saver.write(1, b"first").unwrap();
+        saver.write(2, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+    }
+
+    #[test]
+    fn projects_with_one_name_have_their_own_backups() {
+        let work = backup_path(Path::new("/work/My Project.curie")).unwrap();
+        let home = backup_path(Path::new("/home/My Project.curie")).unwrap();
+        assert_ne!(work, home);
+        let name = work.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("My Project-") && name.ends_with(".curie"));
     }
 
     #[test]
     fn an_older_save_doesn_t_overwrite_a_newer_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("project.curie");
-        let saver = Saver::new(path.clone());
+        let saver = Saver::new(path.clone(), None);
         saver.write(2, b"newer").unwrap();
         saver.write(1, b"older").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"newer");

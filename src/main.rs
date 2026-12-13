@@ -14,11 +14,13 @@ use std::borrow::Cow;
 use assets::Assets;
 use components::text_input;
 use gpui::{
-    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+    App, Application, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowOptions,
+    prelude::*, px, size,
 };
 use workspace::{Workspace, window_title};
 
 const APP_TITLE: &str = "Curie";
+const WINDOW_SIZE: Size<Pixels> = size(px(1280.), px(720.));
 
 const FONTS: [&[u8]; 2] = [
     include_bytes!("../assets/fonts/Roboto-Regular.ttf"),
@@ -42,7 +44,7 @@ fn main() {
 
         let opened = project::open_at_start();
         let title = window_title(&opened.file.project);
-        let bounds = Bounds::centered(None, size(px(380.), px(500.)), cx);
+        let bounds = Bounds::centered(None, WINDOW_SIZE, cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

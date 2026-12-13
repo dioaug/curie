@@ -380,8 +380,7 @@ impl Workspace {
                 cx.new(|cx| TaskListView::new(Tasks::new(Vec::new()), window, cx)),
             ),
             ViewType::Board => {
-                let board =
-                    cx.new(|cx| BoardView::new(Board { columns: Vec::new() }, window, cx));
+                let board = cx.new(|cx| BoardView::new(Board::starter(), window, cx));
                 self._subscriptions.push(Self::show_cards(&board, window, cx));
                 EntryView::Board(board)
             }

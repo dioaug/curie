@@ -46,6 +46,22 @@ pub struct CardRun {
 }
 
 impl Board {
+    /// What a new board starts with: its columns, empty.
+    pub fn starter() -> Self {
+        let column = |title: &str, color| Column {
+            title: title.to_owned(),
+            color,
+            cards: Vec::new(),
+        };
+        Self {
+            columns: vec![
+                column("To Do", None),
+                column("In Progress", Some(0xfab387)),
+                column("In Review", Some(0x89dceb)),
+            ],
+        }
+    }
+
     /// Moves column `column`'s `cards` past the card below them, or above;
     /// returns where they went, or `None` at the end.
     pub fn move_cards(

@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use super::main_content::ROOT_PADDING;
+use super::title_bar::traffic_lights_center;
 use crate::components::checkbox::pending_square;
 use crate::components::tooltip::{Tooltip, TooltipDirection};
 use crate::theme::BORDER_WIDTH;
@@ -33,9 +34,18 @@ pub struct SidebarItem {
 /// The sidebar's width; `compact`, just wide enough for the icons.
 pub fn sidebar_width(compact: bool) -> Pixels {
     if compact {
-        compact_button_size() + ROOT_PADDING * 2.
+        compact_button_size() + compact_padding() * 2.
     } else {
         SIDEBAR_WIDTH
+    }
+}
+
+/// At the compact sidebar's sides: lines its buttons up under the middle
+/// traffic light, where there are some.
+fn compact_padding() -> Pixels {
+    match traffic_lights_center() {
+        Some(center) => center - compact_button_size() / 2.,
+        None => ROOT_PADDING,
     }
 }
 
@@ -96,6 +106,7 @@ pub fn sidebar(
         .w(sidebar_width(compact))
         .h_full()
         .p(ROOT_PADDING)
+        .when(compact, |d| d.px(compact_padding()))
         .flex()
         .flex_col()
         .gap_1()

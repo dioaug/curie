@@ -14,8 +14,7 @@ use std::borrow::Cow;
 use assets::Assets;
 use components::text_input;
 use gpui::{
-    App, Application, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowOptions,
-    prelude::*, px, size,
+    App, Application, Bounds, Pixels, Size, WindowBounds, WindowOptions, prelude::*, px, size,
 };
 use workspace::{Workspace, window_title};
 
@@ -48,11 +47,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.into()),
-                    appears_transparent: layout::title_bar::TITLE_BAR,
-                    ..Default::default()
-                }),
+                titlebar: Some(layout::title_bar::titlebar_options(title.into())),
                 ..Default::default()
             },
             |window, cx| cx.new(|cx| Workspace::new(opened, window, cx)),

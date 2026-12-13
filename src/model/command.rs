@@ -16,6 +16,7 @@ pub enum Run {
     FilterTasks,
     ClearDone,
     TestDialog,
+    TestNotice,
 }
 
 pub struct Arg {
@@ -162,7 +163,7 @@ pub fn parse_args(command: &Command, rest: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// Examples to lay the command list out with: only `Run::TestDialog` runs yet.
+/// Examples to lay the command list out with: only the tests run yet.
 pub fn sample_commands() -> Vec<Command> {
     vec![
         Command {
@@ -234,6 +235,32 @@ pub fn sample_commands() -> Vec<Command> {
             ],
             group: "Developer",
             run: Run::TestDialog,
+        },
+        Command {
+            name: "notice test",
+            description: "Show a notice, to try it out",
+            args: &[
+                Arg {
+                    name: "title",
+                    description: "What it's headed with",
+                    kind: ArgKind::Text,
+                    optional: true,
+                },
+                Arg {
+                    name: "kind",
+                    description: "An error stays until it's closed",
+                    kind: ArgKind::Choice(&["info", "error"]),
+                    optional: true,
+                },
+                Arg {
+                    name: "detail",
+                    description: "What it says under the title",
+                    kind: ArgKind::Text,
+                    optional: true,
+                },
+            ],
+            group: "Developer",
+            run: Run::TestNotice,
         },
     ]
 }

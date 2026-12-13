@@ -14,6 +14,7 @@ use crate::actions::{
 };
 use crate::assets::PLACEHOLDER_ICON;
 use crate::components::dialog::Dialog;
+use crate::components::notice::{Notice, Notices};
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::app_wrapper;
 use crate::layout::sidebar::{SidebarItem, sidebar};
@@ -59,6 +60,7 @@ pub struct Workspace {
     entries: Vec<Entry>,
     /// Over everything, with the keys, until it's closed.
     dialog: Option<OpenDialog>,
+    notices: Entity<Notices>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -110,6 +112,24 @@ impl Workspace {
                                 (command.value("title"), command.value("content"));
                             let view = cx.new(|cx| TestDialog::new(title, content, cx));
                             this.open_dialog(view, window, cx);
+                        }
+                        Run::TestNotice => {
+                            let error = command.value("kind").is_some_and(|kind| kind == "error");
+                            let notice = match (command.value("title"), error) {
+                                (Some(title), false) => Notice::info(title),
+                                (Some(title), true) => Notice::error(title),
+                                (None, false) => {
+                                    Notice::info("Test notice: it closes on its own.")
+                                }
+                                (None, true) => {
+                                    Notice::error("Test error: it stays until it's closed.")
+                                }
+                            };
+                            let notice = match command.value("detail") {
+                                Some(detail) => notice.detail(detail),
+                                None => notice,
+                            };
+                            this.show_notice(notice, cx);
                         }
                         Run::NewEntry | Run::FilterTasks | Run::ClearDone => {}
                     }
@@ -172,6 +192,7 @@ impl Workspace {
             sidebar_compact: true,
             entries,
             dialog: None,
+            notices: cx.new(|_| Notices::new()),
             _subscriptions,
         }
     }
@@ -209,6 +230,10 @@ impl Workspace {
             _subscription,
         });
         cx.notify();
+    }
+
+    pub fn show_notice(&self, notice: Notice, cx: &mut Context<Self>) {
+        self.notices.update(cx, |notices, cx| notices.show(notice, cx));
     }
 
     /// The keys go back to the open view.
@@ -547,5 +572,6 @@ impl Render for Workspace {
                 d.child(command_area)
             })
             .children(open_dialog)
+            .child(self.notices.clone())
     }
 }

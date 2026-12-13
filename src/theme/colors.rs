@@ -1,5 +1,8 @@
 pub const ACCENT: u32 = 0x90ff40;
 pub const DANGER: u32 = 0xe06c75;
+/// `DANGER` at about 20% over `surface::BASE`: opaque, for what lies over
+/// content.
+pub const DANGER_SURFACE: u32 = 0x452e2f;
 
 pub mod surface {
     pub const SUNKEN: u32 = 0x121212;

@@ -871,7 +871,7 @@ impl BoardView {
                     this.move_cursor(c, this.card, cx)
                 }))
             })
-            .child(column_header(column.color, title, Some(column.cards.len())))
+            .child(column_header(title, Some(column.cards.len())))
             .child(
                 ScrollArea::new(("cards", c))
                     .track_scroll(&self.column_scrolls[c])
@@ -903,7 +903,7 @@ impl BoardView {
             .bg(rgb(surface::SUNKEN))
             // Keep focus in its input when clicking around it.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .child(column_header(None, title, None))
+            .child(column_header(title, None))
             // As an empty column's cards.
             .child(div().px_4().pb_4().child(empty_slot(rgb(surface::BORDER).into())))
             .into_any_element()
@@ -951,8 +951,8 @@ fn column_frame(id: impl Into<ElementId>) -> Stateful<Div> {
         .border(BORDER_WIDTH)
 }
 
-/// Its color's dot, its title and how many cards it has.
-fn column_header(color: Option<u32>, title: Div, count: Option<usize>) -> Div {
+/// Its title and how many cards it has.
+fn column_header(title: Div, count: Option<usize>) -> Div {
     div()
         .flex()
         .items_center()
@@ -960,7 +960,6 @@ fn column_header(color: Option<u32>, title: Div, count: Option<usize>) -> Div {
         .px_6()
         .pt_5()
         .pb_4()
-        .children(color.map(|color| div().flex_none().size_2().rounded_full().bg(rgb(color))))
         .child(title)
         .children(count.map(|count| {
             div()
@@ -999,8 +998,8 @@ enum Title {
 
 /// A column's title. Its box is there unseen unless it's edited, so editing
 /// shifts nothing; pulled out by its padding and border, so it doesn't push
-/// the dot and the count away. Too long for the column, it's cut short with
-/// an ellipsis, on one line as the input is, which scrolls instead.
+/// the count away. Too long for the column, it's cut short with an ellipsis,
+/// on one line as the input is, which scrolls instead.
 fn column_title(title: AnyElement, how: Title) -> Div {
     div()
         // Lets it shrink below its text's width, to what the header leaves.

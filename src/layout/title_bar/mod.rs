@@ -1,7 +1,10 @@
+mod linux;
+mod linux_desktop;
+
 use gpui::{
-    App, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
-    RenderOnce, SharedString, Styled, TitlebarOptions, Window, WindowControlArea, div, point, px,
-    rgb, rgba, svg,
+    App, Decorations, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    Point, RenderOnce, SharedString, Styled, TitlebarOptions, Window, WindowControlArea,
+    WindowDecorations, WindowOptions, div, point, px, rgb, rgba, svg,
 };
 
 use super::main_content::ROOT_PADDING;
@@ -17,20 +20,32 @@ enum Style {
     Windows,
     /// The system's traffic lights at the left, and the title centered.
     Mac,
+    /// The title, and buttons the app draws and handles at the sides the
+    /// desktop's settings say. The app draws the window's frame too, in
+    /// `window_frame`.
+    Linux,
 }
 
-const STYLE: Option<Style> = if cfg!(target_os = "windows") {
-    Some(Style::Windows)
+const STYLE: Style = if cfg!(target_os = "windows") {
+    Style::Windows
 } else if cfg!(target_os = "macos") {
-    Some(Style::Mac)
+    Style::Mac
 } else {
-    None
+    Style::Linux
 };
 
-/// Whether the app draws its own title bar in place of the system's. The
-/// system keeps the window's border, shadow, resizing and snapping, and
-/// handles dragging the bar and its buttons.
-pub const TITLE_BAR: bool = STYLE.is_some();
+/// Whether the app draws its own title bar in place of the system's: always,
+/// but on Linux where the session isn't a desktop's, or the compositor
+/// insists on drawing its own.
+pub fn shown(window: &Window) -> bool {
+    match STYLE {
+        Style::Linux => {
+            linux_desktop::is_desktop()
+                && matches!(window.window_decorations(), Decorations::Client { .. })
+        }
+        Style::Windows | Style::Mac => true,
+    }
+}
 
 const HEIGHT: Pixels = px(32.);
 
@@ -52,15 +67,21 @@ const TRAFFIC_LIGHTS_INSET: Pixels = px(72.);
 /// Where the system draws the middle traffic light's center, from the
 /// window's left edge; `None` without them.
 pub fn traffic_lights_center() -> Option<Pixels> {
-    matches!(STYLE, Some(Style::Mac))
+    matches!(STYLE, Style::Mac)
         .then(|| TRAFFIC_LIGHTS.x + TRAFFIC_LIGHT_SPACING + TRAFFIC_LIGHT_SIZE / 2.)
 }
 
-pub fn titlebar_options(title: SharedString) -> TitlebarOptions {
-    TitlebarOptions {
-        title: Some(title),
-        appears_transparent: TITLE_BAR,
-        traffic_light_position: matches!(STYLE, Some(Style::Mac)).then_some(TRAFFIC_LIGHTS),
+/// Asks the platform to leave the title bar to the app.
+pub fn window_options(title: SharedString) -> WindowOptions {
+    WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some(title),
+            appears_transparent: true,
+            traffic_light_position: matches!(STYLE, Style::Mac).then_some(TRAFFIC_LIGHTS),
+        }),
+        window_decorations: (matches!(STYLE, Style::Linux) && linux_desktop::is_desktop())
+            .then_some(WindowDecorations::Client),
+        ..Default::default()
     }
 }
 
@@ -77,7 +98,7 @@ pub fn title_bar(title: impl Into<SharedString>) -> TitleBar {
 }
 
 impl RenderOnce for TitleBar {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Dimmed while another window has the focus, as the system's is.
         let color = if window.is_window_active() {
             text::SECONDARY
@@ -94,8 +115,9 @@ impl RenderOnce for TitleBar {
             .text_xs()
             .text_color(rgb(color));
         match STYLE {
-            Some(Style::Mac) => mac_bar(bar, self.title, window),
-            _ => windows_bar(bar, self.title, color, window),
+            Style::Windows => windows_bar(bar, self.title, color, window),
+            Style::Mac => mac_bar(bar, self.title, window),
+            Style::Linux => linux::linux_bar(bar, self.title, color, window, cx),
         }
     }
 }

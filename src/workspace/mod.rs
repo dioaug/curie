@@ -22,7 +22,8 @@ use crate::components::notice::{Notice, Notices};
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::{app_body, app_wrapper, view_area};
 use crate::layout::sidebar::{SidebarItem, sidebar};
-use crate::layout::title_bar::{TITLE_BAR, title_bar};
+use crate::layout::title_bar::{self, title_bar};
+use crate::layout::window_frame::window_frame;
 use crate::mode::WorkspaceMode;
 use crate::model::board::Board;
 use crate::model::command::{Run, commands};
@@ -546,7 +547,8 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_title_bar = title_bar::shown(window);
         let command_area = Dialog::new(self.command_palette.clone())
             .undimmed()
             .on_dismiss(cx.listener(|this, _, window, cx| this.set_mode(None, window, cx)));
@@ -566,7 +568,7 @@ impl Render for Workspace {
                 .child(open.view.clone())
         });
 
-        app_wrapper()
+        let content = app_wrapper(window)
             .key_context(self.key_context())
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::toggle_switch_mode))
@@ -610,12 +612,13 @@ impl Render for Workspace {
                     }
                 }),
             )
-            .when(TITLE_BAR, |d| {
+            .when(has_title_bar, |d| {
                 // The window's own title, with the app's name, is for the
                 // taskbar.
                 d.child(title_bar(self.project.name.clone()))
             })
-            .child(self.render_body(command_area, open_dialog, cx))
+            .child(self.render_body(has_title_bar, command_area, open_dialog, cx));
+        window_frame(window, content)
     }
 }
 
@@ -623,11 +626,12 @@ impl Workspace {
     /// The sidebar and the open view, with what lies over them.
     fn render_body(
         &self,
+        has_title_bar: bool,
         command_area: Dialog,
         open_dialog: Option<Div>,
         cx: &mut Context<Self>,
     ) -> Div {
-        app_body()
+        app_body(has_title_bar)
             .child({
                 let editing = (self.mode == Some(WorkspaceMode::Edit)).then_some(self.editing);
                 let items = self
@@ -660,7 +664,7 @@ impl Workspace {
                     },
                 )
             })
-            .child(view_area().child(self.open_view().to_any_view()))
+            .child(view_area(has_title_bar).child(self.open_view().to_any_view()))
             // Last child, so it paints (and takes clicks) above everything else.
             .when(self.mode == Some(WorkspaceMode::Command), |d| {
                 d.child(command_area)

@@ -47,8 +47,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(layout::title_bar::titlebar_options(title.into())),
-                ..Default::default()
+                ..layout::title_bar::window_options(title.into())
             },
             |window, cx| cx.new(|cx| Workspace::new(opened, window, cx)),
         )

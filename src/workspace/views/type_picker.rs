@@ -6,8 +6,8 @@ use gpui::{
 use crate::actions::{MoveDown, MoveToBottom, MoveToTop, MoveUp};
 use crate::assets::PLACEHOLDER_ICON;
 use crate::layout::main_content::{
-    FOOTER_PADDING, ROOT_PADDING, main_content, main_content_footer, main_content_header,
-    main_content_wrapper,
+    FOOTER_PADDING, ROOT_PADDING, faded_in_switch_mode, main_content, main_content_footer,
+    main_content_header, main_content_wrapper,
 };
 use crate::layout::mode_badge::mode_badge;
 use crate::layout::sidebar::nav_button;
@@ -122,18 +122,24 @@ impl Render for TypePicker {
                     cx.emit(Picked(ViewType::ALL[this.cursor]))
                 }),
             )
-            .child(main_content_header(header, None))
-            .child(main_content(
-                div().flex_1().flex().justify_center().py_3().child(
-                    div()
-                        .w(LIST_WIDTH)
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .text_sm()
-                        .text_color(rgb(text::SECONDARY))
-                        .children(buttons),
+            .child(faded_in_switch_mode(
+                main_content_header(header, None),
+                self.workspace_mode,
+            ))
+            .child(faded_in_switch_mode(
+                main_content(
+                    div().flex_1().flex().justify_center().py_3().child(
+                        div()
+                            .w(LIST_WIDTH)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .text_sm()
+                            .text_color(rgb(text::SECONDARY))
+                            .children(buttons),
+                    ),
                 ),
+                self.workspace_mode,
             ))
             .child(main_content_footer(footer, None))
     }

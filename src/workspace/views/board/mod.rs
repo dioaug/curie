@@ -23,8 +23,8 @@ use crate::components::scroll_area::{
 };
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::main_content::{
-    FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, main_content, main_content_footer,
-    main_content_header, main_content_wrapper,
+    FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, faded_in_switch_mode, main_content,
+    main_content_footer, main_content_header, main_content_wrapper,
 };
 use crate::layout::mode_badge::mode_badge;
 use crate::layout::view_tabs::{ViewTab, view_tabs};
@@ -1170,42 +1170,48 @@ impl Render for BoardView {
             .on_action(
                 cx.listener(|this, _: &PrevTab, _, cx| this.step_tab(false, cx)),
             )
-            .child(main_content_header(header, None))
-            .child(main_content(
-                // Holds the fades over the board's sides.
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .child(
-                        div()
-                            .id("board")
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_start()
-                            .gap(COLUMN_GAP)
-                            .px(WIDE_PADDING)
-                            .py_3()
-                            .overflow_x_scroll()
-                            .track_scroll(&self.board_scroll)
-                            .children(columns)
-                            .map(|mut board| {
-                                // gpui otherwise turns the vertical wheel into
-                                // a horizontal scroll here, where only x
-                                // scrolls.
-                                board.style().restrict_scroll_to_axis = Some(true);
-                                board
-                            }),
-                    )
-                    .children(edge_fades(
-                        &self.board_scroll,
-                        rgb(surface::BASE).into(),
-                        Axis::Horizontal,
-                        EDGE_FADE,
-                    ))
-                    .child(rerender_on_scroll_change(&self.board_scroll)),
+            .child(faded_in_switch_mode(
+                main_content_header(header, None),
+                self.workspace_mode,
+            ))
+            .child(faded_in_switch_mode(
+                main_content(
+                    // Holds the fades over the board's sides.
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .child(
+                            div()
+                                .id("board")
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_start()
+                                .gap(COLUMN_GAP)
+                                .px(WIDE_PADDING)
+                                .py_3()
+                                .overflow_x_scroll()
+                                .track_scroll(&self.board_scroll)
+                                .children(columns)
+                                .map(|mut board| {
+                                    // gpui otherwise turns the vertical wheel into
+                                    // a horizontal scroll here, where only x
+                                    // scrolls.
+                                    board.style().restrict_scroll_to_axis = Some(true);
+                                    board
+                                }),
+                        )
+                        .children(edge_fades(
+                            &self.board_scroll,
+                            rgb(surface::BASE).into(),
+                            Axis::Horizontal,
+                            EDGE_FADE,
+                        ))
+                        .child(rerender_on_scroll_change(&self.board_scroll)),
+                ),
+                self.workspace_mode,
             ))
             .children(selection_box)
             .when(self.box_select.is_some(), |d| {

@@ -1,5 +1,7 @@
 use gpui::{Div, IntoElement, ParentElement, Pixels, Styled, div, px};
 
+use crate::mode::WorkspaceMode;
+
 pub const ROOT_PADDING: Pixels = px(16.);
 /// At every view's sides, roomier than `ROOT_PADDING`; the titles line up
 /// with it.
@@ -34,6 +36,15 @@ pub fn main_content(content: impl IntoElement) -> Div {
         .min_h(px(0.))
         .flex()
         .child(content)
+}
+
+/// Fades a band while Switch mode has the keys in the sidebar.
+pub fn faded_in_switch_mode<E: Styled>(band: E, workspace_mode: Option<WorkspaceMode>) -> E {
+    if workspace_mode == Some(WorkspaceMode::Switch) {
+        band.opacity(0.4)
+    } else {
+        band
+    }
 }
 
 pub fn main_content_footer(

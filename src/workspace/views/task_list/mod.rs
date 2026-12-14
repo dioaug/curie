@@ -22,8 +22,8 @@ use crate::components::key_hint::key_hint;
 use crate::components::scroll_area::{EDGE_FADE, ScrollArea, ScrollbarVisibility, scroll_y};
 use crate::components::text_input::{Edited, Submit, TextInput};
 use crate::layout::main_content::{
-    CONTENT_MAX_WIDTH, FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, in_column, main_content,
-    main_content_footer, main_content_header, main_content_wrapper,
+    CONTENT_MAX_WIDTH, FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, faded_in_switch_mode,
+    in_column, main_content, main_content_footer, main_content_header, main_content_wrapper,
 };
 use crate::layout::mode_badge::mode_badge;
 use crate::layout::view_tabs::{ViewTab, view_tabs};
@@ -764,30 +764,36 @@ impl Render for TaskListView {
             )
             // Its padding added, so it lines up with the rows.
             .when(!in_dialog, |d| {
-                d.child(main_content_header(
-                    header,
-                    CONTENT_MAX_WIDTH + (WIDE_PADDING - ROOT_PADDING) * 2.,
+                d.child(faded_in_switch_mode(
+                    main_content_header(
+                        header,
+                        CONTENT_MAX_WIDTH + (WIDE_PADDING - ROOT_PADDING) * 2.,
+                    ),
+                    self.workspace_mode,
                 ))
             })
-            .child(main_content(
-                // Spans the band, so the scrollbar is at the window's
-                // edge and the margins scroll the list too.
-                ScrollArea::new("tasks")
-                    .track_scroll(&self.list_scroll)
-                    .scrollbar_visibility(ScrollbarVisibility::Scrolling)
-                    .reveal_scrollbar(self.moved_at)
-                    .fade_edges(rgb(surface::BASE), self.edge_fade())
-                    .flex_1()
-                    .px(if in_dialog { DIALOG_PADDING } else { WIDE_PADDING })
-                    .py_3()
-                    // Not a flex column: there, a row's height is
-                    // measured at the width it has before `in_column`
-                    // limits it, so wrapping text gets too few lines.
-                    .block()
-                    .children(rows)
-                    .when(visible.is_empty() && self.mode != Mode::New, |d| {
-                        d.child(in_column(empty_hint))
-                    }),
+            .child(faded_in_switch_mode(
+                main_content(
+                    // Spans the band, so the scrollbar is at the window's
+                    // edge and the margins scroll the list too.
+                    ScrollArea::new("tasks")
+                        .track_scroll(&self.list_scroll)
+                        .scrollbar_visibility(ScrollbarVisibility::Scrolling)
+                        .reveal_scrollbar(self.moved_at)
+                        .fade_edges(rgb(surface::BASE), self.edge_fade())
+                        .flex_1()
+                        .px(if in_dialog { DIALOG_PADDING } else { WIDE_PADDING })
+                        .py_3()
+                        // Not a flex column: there, a row's height is
+                        // measured at the width it has before `in_column`
+                        // limits it, so wrapping text gets too few lines.
+                        .block()
+                        .children(rows)
+                        .when(visible.is_empty() && self.mode != Mode::New, |d| {
+                            d.child(in_column(empty_hint))
+                        }),
+                ),
+                self.workspace_mode,
             ))
             .child(main_content_footer(footer, None))
             .children(drag_preview)

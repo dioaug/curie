@@ -60,7 +60,7 @@ impl Theme {
         Theme {
             background: mix(BACKGROUND, color, TINT_BACKGROUND),
             border: mix(BACKGROUND, color, TINT_BORDER),
-            text: color,
+            text: text::PRIMARY,
         }
     }
 }
@@ -137,8 +137,7 @@ impl Tooltip {
         self
     }
 
-    /// Themes it with `color` (RGB): a background and border tinted with it,
-    /// and text in it.
+    /// Themes it with `color` (RGB): a background and border tinted with it.
     pub fn color(mut self, color: u32) -> Self {
         self.theme = Theme::from_color(color);
         self

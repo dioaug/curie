@@ -47,6 +47,9 @@ actions!(
         CommandMode,
         /// Opens the sidebar's item under the Switch mode cursor.
         OpenEntry,
+        /// Moves the entry under the Switch mode cursor past its neighbour.
+        MoveEntryDown,
+        MoveEntryUp,
     ]
 );
 
@@ -536,6 +539,32 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The cursor goes with the entry, and so does the selection if it was
+    /// the open one.
+    fn move_entry(&mut self, down: bool, cx: &mut Context<Self>) {
+        let from = self.sidebar_cursor;
+        let to = if down {
+            from + 1
+        } else {
+            let Some(to) = from.checked_sub(1) else {
+                return;
+            };
+            to
+        };
+        if to >= self.entries.len() {
+            return;
+        }
+        self.entries.swap(from, to);
+        if self.sidebar_selected == from {
+            self.sidebar_selected = to;
+        } else if self.sidebar_selected == to {
+            self.sidebar_selected = from;
+        }
+        self.sidebar_cursor = to;
+        self.save_soon(cx);
+        cx.notify();
+    }
+
     fn key_context(&self) -> KeyContext {
         let mut context = KeyContext::default();
         context.add("Workspace");
@@ -603,6 +632,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenEntry, window, cx| {
                 this.select_sidebar_item(this.sidebar_cursor, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &MoveEntryDown, _, cx| this.move_entry(true, cx)))
+            .on_action(cx.listener(|this, _: &MoveEntryUp, _, cx| this.move_entry(false, cx)))
             // Any click leaves Switch mode.
             .on_mouse_down(
                 MouseButton::Left,

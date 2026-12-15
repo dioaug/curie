@@ -22,7 +22,7 @@ use crate::workspace::views::board::{
 };
 use crate::workspace::views::task_list::{MoveTaskDown, MoveTaskUp, ToggleDone};
 use crate::workspace::views::type_picker::PickType;
-use crate::workspace::{CommandMode, OpenEntry, ToggleSwitchMode};
+use crate::workspace::{CommandMode, MoveEntryDown, MoveEntryUp, OpenEntry, ToggleSwitchMode};
 
 /// Call once at startup.
 pub fn bind_keys(cx: &mut App) {
@@ -120,6 +120,8 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", OpenEntry, Some(SWITCH)),
         KeyBinding::new("space", OpenEntry, Some(SWITCH)),
         KeyBinding::new("escape", Cancel, Some(SWITCH)),
+        KeyBinding::new("ctrl-shift-j", MoveEntryDown, Some(SWITCH)),
+        KeyBinding::new("ctrl-shift-k", MoveEntryUp, Some(SWITCH)),
         KeyBinding::new("j", MoveDown, Some("TypePicker")),
         KeyBinding::new("down", MoveDown, Some("TypePicker")),
         KeyBinding::new("ctrl-j", MoveDown, Some("TypePicker")),
@@ -498,6 +500,15 @@ mod tests {
         assert!(runs("ctrl-shift-j", NEW, &MoveTaskDown));
         assert!(runs("ctrl-shift-k", NORMAL, &MoveTaskUp));
         assert!(action_for("ctrl-shift-j", EDIT).is_none());
+    }
+
+    #[test]
+    fn ctrl_shift_j_moves_sidebar_entries_in_switch_mode() {
+        assert!(runs("ctrl-shift-j", SWITCH, &MoveEntryDown));
+        assert!(runs("ctrl-shift-k", SWITCH, &MoveEntryUp));
+        for contexts in [TITLE, NEW_TITLE] {
+            assert!(action_for("ctrl-shift-j", contexts).is_none());
+        }
     }
 
     #[test]

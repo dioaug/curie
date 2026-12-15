@@ -1,11 +1,24 @@
 pub struct Command {
-    /// What it acts on, then what it does, as in `task filter`.
+    /// One word, typed after its groups' names: `open`, in `project open`.
     pub name: &'static str,
     pub description: &'static str,
     pub args: &'static [Arg],
-    /// What it belongs to. The list groups commands by it.
-    pub group: &'static str,
+    /// The heading the list shows it under, among its group's items.
+    pub section: Option<&'static str>,
     pub run: Run,
+}
+
+/// Commands, and groups of them, under a name typed before theirs. The list
+/// shows a group's commands, then its groups: those without a section first,
+/// then each section's.
+pub struct Group {
+    /// One word, as a command's.
+    pub name: &'static str,
+    pub description: &'static str,
+    /// As a command's.
+    pub section: Option<&'static str>,
+    pub commands: Vec<Command>,
+    pub groups: Vec<Group>,
 }
 
 /// What a command does, for the workspace to do it: named apart from the
@@ -36,12 +49,6 @@ impl Command {
         self.args.iter().filter(|arg| !arg.optional)
     }
 
-    /// Where the name's last word, what it does, starts: those before say
-    /// what it acts on.
-    pub fn verb_start(&self) -> usize {
-        self.name.rfind(' ').map_or(0, |space| space + 1)
-    }
-
     pub fn optional_count(&self) -> usize {
         self.args.iter().filter(|arg| arg.optional).count()
     }
@@ -66,7 +73,19 @@ impl Command {
         }
         Ok(())
     }
+}
 
+impl Group {
+    /// The tree's top, which has no name of its own.
+    pub fn root(commands: Vec<Command>, groups: Vec<Group>) -> Self {
+        Self {
+            name: "",
+            description: "",
+            section: None,
+            commands,
+            groups,
+        }
+    }
 }
 
 impl Arg {
@@ -102,39 +121,171 @@ impl Arg {
     }
 }
 
-/// Indexes of the commands whose names contain `query`, ignoring case, in
-/// their order.
-pub fn search(commands: &[Command], query: &str) -> Vec<usize> {
-    let query = query.trim().to_lowercase();
-    commands
-        .iter()
-        .enumerate()
-        .filter(|(_, command)| command.name.to_lowercase().contains(&query))
-        .map(|(i, _)| i)
-        .collect()
+/// A group's command or group, as the list shows it: by index into the
+/// catalog's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    Command(usize),
+    Group(usize),
 }
 
-/// Reads a command as it's typed: its name and a space, then
-/// `Arg::to_text` for any of its arguments, each value running up to the next
-/// argument's name. Text before the first is ignored. With the values,
-/// trimmed, by index into the command's `args`.
-pub fn parse(commands: &[Command], text: &str) -> Option<(usize, Vec<(usize, String)>)> {
-    // The longest name that fits: a name is words, so one may start another.
-    let (command, rest) = commands
-        .iter()
-        .enumerate()
-        .filter_map(|(i, command)| {
-            let name = text.get(..command.name.len())?;
-            let rest = &text[name.len()..];
-            (name.eq_ignore_ascii_case(command.name) && rest.starts_with(char::is_whitespace))
-                .then_some((i, rest))
-        })
-        .max_by_key(|&(i, _)| commands[i].name.len())?;
-    Some((command, parse_args(&commands[command], rest)))
+/// The tree of commands, flattened, so each is found by its full name.
+pub struct Catalog {
+    commands: Vec<ListedCommand>,
+    /// The root first.
+    groups: Vec<ListedGroup>,
+}
+
+pub struct ListedCommand {
+    /// Its groups' names and its own, as typed: `project open`.
+    pub path: String,
+    /// Into the catalog's groups.
+    pub group: usize,
+    pub command: Command,
+}
+
+pub struct ListedGroup {
+    /// As a command's; empty for the root.
+    pub path: String,
+    pub parent: Option<usize>,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub section: Option<&'static str>,
+}
+
+impl Catalog {
+    pub const ROOT: usize = 0;
+
+    pub fn new(root: Group) -> Self {
+        let mut catalog = Self {
+            commands: Vec::new(),
+            groups: Vec::new(),
+        };
+        catalog.add(root, String::new(), None);
+        catalog
+    }
+
+    fn add(&mut self, group: Group, path: String, parent: Option<usize>) {
+        let index = self.groups.len();
+        let prefix = if path.is_empty() {
+            String::new()
+        } else {
+            format!("{path} ")
+        };
+        self.groups.push(ListedGroup {
+            path,
+            parent,
+            name: group.name,
+            description: group.description,
+            section: group.section,
+        });
+        for command in group.commands {
+            self.commands.push(ListedCommand {
+                path: format!("{prefix}{}", command.name),
+                group: index,
+                command,
+            });
+        }
+        for child in group.groups {
+            let path = format!("{prefix}{}", child.name);
+            self.add(child, path, Some(index));
+        }
+    }
+
+    pub fn command(&self, i: usize) -> &Command {
+        &self.commands[i].command
+    }
+
+    pub fn listed(&self, i: usize) -> &ListedCommand {
+        &self.commands[i]
+    }
+
+    pub fn group(&self, i: usize) -> &ListedGroup {
+        &self.groups[i]
+    }
+
+    /// The group whose names `query` starts with, each followed by a space,
+    /// and the rest of it, to search that group with.
+    pub fn locate<'a>(&self, query: &'a str) -> (usize, &'a str) {
+        let mut group = Self::ROOT;
+        let mut rest = query.trim_start();
+        while let Some(end) = rest.find(char::is_whitespace) {
+            let word = &rest[..end];
+            let child = (0..self.groups.len()).find(|&i| {
+                self.groups[i].parent == Some(group)
+                    && self.groups[i].name.eq_ignore_ascii_case(word)
+            });
+            let Some(child) = child else {
+                break;
+            };
+            group = child;
+            rest = rest[end..].trim_start();
+        }
+        (group, rest)
+    }
+
+    pub fn section(&self, item: Item) -> Option<&'static str> {
+        match item {
+            Item::Command(i) => self.command(i).section,
+            Item::Group(i) => self.group(i).section,
+        }
+    }
+
+    /// `group`'s commands and groups whose names contain `search`, ignoring
+    /// case. Those without a section come first, then each section's, in the
+    /// order the sections first appear; in each, the commands, then the
+    /// groups, in the order they're defined.
+    pub fn list(&self, group: usize, search: &str) -> Vec<Item> {
+        let search = search.trim().to_lowercase();
+        let matches = |name: &str| name.to_lowercase().contains(&search);
+        let commands = (0..self.commands.len())
+            .filter(|&i| self.commands[i].group == group && matches(self.command(i).name))
+            .map(Item::Command);
+        let groups = (0..self.groups.len())
+            .filter(|&i| self.groups[i].parent == Some(group) && matches(self.groups[i].name))
+            .map(Item::Group);
+        let items: Vec<Item> = commands.chain(groups).collect();
+        let mut sections = vec![None];
+        for &item in &items {
+            let section = self.section(item);
+            if !sections.contains(&section) {
+                sections.push(section);
+            }
+        }
+        sections
+            .into_iter()
+            .flat_map(|section| {
+                items
+                    .iter()
+                    .copied()
+                    .filter(move |&item| self.section(item) == section)
+            })
+            .collect()
+    }
+
+    /// Reads a command as it's typed: its full name and a space, then
+    /// `Arg::to_text` for any of its arguments, each value running up to the
+    /// next argument's name. Text before the first is ignored. With the
+    /// values, trimmed, by index into the command's `args`.
+    pub fn parse(&self, text: &str) -> Option<(usize, Vec<(usize, String)>)> {
+        // The longest name that fits: a group can share a command's name.
+        let (command, rest) = self
+            .commands
+            .iter()
+            .enumerate()
+            .filter_map(|(i, listed)| {
+                let name = text.get(..listed.path.len())?;
+                let rest = &text[name.len()..];
+                (name.eq_ignore_ascii_case(&listed.path) && rest.starts_with(char::is_whitespace))
+                    .then_some((i, rest))
+            })
+            .max_by_key(|&(i, _)| self.commands[i].path.len())?;
+        Some((command, parse_args(self.command(command), rest)))
+    }
 }
 
 /// Reads `Arg::to_text` for any of `command`'s arguments in `text`, as
-/// `parse` does after the name.
+/// `Catalog::parse` does after the name.
 pub fn parse_args(command: &Command, rest: &str) -> Vec<(usize, String)> {
     // ASCII only, so its byte offsets are the text's.
     let lower = rest.to_ascii_lowercase();
@@ -162,62 +313,70 @@ pub fn parse_args(command: &Command, rest: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
-pub fn commands() -> Vec<Command> {
-    vec![
-        Command {
-            name: "project open",
-            description: "Open a project file, in place of this one",
-            args: &[],
-            group: "Project",
-            run: Run::OpenProject,
-        },
-        Command {
-            name: "dialog test",
-            description: "Open a dialog, to try it out",
-            args: &[
-                Arg {
-                    name: "title",
-                    description: "What it's headed with",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-                Arg {
-                    name: "content",
-                    description: "What it says below the title",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
-            group: "Developer",
-            run: Run::TestDialog,
-        },
-        Command {
-            name: "notice test",
-            description: "Show a notice, to try it out",
-            args: &[
-                Arg {
-                    name: "title",
-                    description: "What it's headed with",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-                Arg {
-                    name: "kind",
-                    description: "An error stays until it's closed",
-                    kind: ArgKind::Choice(&["info", "error"]),
-                    optional: true,
-                },
-                Arg {
-                    name: "detail",
-                    description: "What it says under the title",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
-            group: "Developer",
-            run: Run::TestNotice,
-        },
-    ]
+pub fn catalog() -> Catalog {
+    Catalog::new(Group::root(
+        vec![
+            Command {
+                name: "dialog",
+                description: "Open a dialog, to try it out",
+                args: &[
+                    Arg {
+                        name: "title",
+                        description: "What it's headed with",
+                        kind: ArgKind::Text,
+                        optional: true,
+                    },
+                    Arg {
+                        name: "content",
+                        description: "What it says below the title",
+                        kind: ArgKind::Text,
+                        optional: true,
+                    },
+                ],
+                section: Some("Test"),
+                run: Run::TestDialog,
+            },
+            Command {
+                name: "notice",
+                description: "Show a notice, to try it out",
+                args: &[
+                    Arg {
+                        name: "title",
+                        description: "What it's headed with",
+                        kind: ArgKind::Text,
+                        optional: true,
+                    },
+                    Arg {
+                        name: "kind",
+                        description: "An error stays until it's closed",
+                        kind: ArgKind::Choice(&["info", "error"]),
+                        optional: true,
+                    },
+                    Arg {
+                        name: "detail",
+                        description: "What it says under the title",
+                        kind: ArgKind::Text,
+                        optional: true,
+                    },
+                ],
+                section: Some("Test"),
+                run: Run::TestNotice,
+            },
+        ],
+        vec![Group {
+            name: "project",
+            description: "The project file",
+            section: None,
+            commands: vec![Command {
+                name: "open",
+                description: "Open a project file, in place of this one",
+                args: &[],
+                section: None,
+                run: Run::OpenProject,
+            }],
+            groups: Vec::new(),
+        }],
+    ))
 }
 
 #[cfg(test)]
@@ -238,7 +397,7 @@ mod tests {
             name: "new",
             description: "",
             args,
-            group: "",
+            section: None,
             run: Run::OpenProject,
         }
     }
@@ -316,10 +475,27 @@ mod tests {
         assert_eq!(command.args[1].to_text(" "), None);
     }
 
+    fn group(name: &'static str, commands: Vec<Command>, groups: Vec<Group>) -> Group {
+        Group {
+            name,
+            description: "",
+            section: None,
+            commands,
+            groups,
+        }
+    }
+
+    fn named(name: &'static str) -> Command {
+        Command {
+            name,
+            ..command(&[])
+        }
+    }
+
     #[test]
     fn parse_reads_what_to_text_writes() {
-        let commands = [new_command()];
-        let parsed = |text| parse(&commands, text);
+        let catalog = Catalog::new(Group::root(vec![new_command()], Vec::new()));
+        let parsed = |text| catalog.parse(text);
         assert_eq!(
             parsed("new title=Weekly groceries color=green"),
             Some((0, vec![(0, "Weekly groceries".into()), (2, "green".into())]))
@@ -339,18 +515,20 @@ mod tests {
     }
 
     #[test]
-    fn parse_reads_names_of_more_than_one_word() {
-        let commands = [
-            Command {
-                name: "task",
-                ..command(&[])
-            },
-            Command {
-                name: "task filter",
-                ..command(const { &[arg("status", ArgKind::Text, false)] })
-            },
-        ];
-        let parsed = |text| parse(&commands, text);
+    fn parse_reads_a_command_by_its_groups_names() {
+        let catalog = Catalog::new(Group::root(
+            vec![named("task")],
+            vec![group(
+                "task",
+                vec![Command {
+                    name: "filter",
+                    ..command(const { &[arg("status", ArgKind::Text, false)] })
+                }],
+                Vec::new(),
+            )],
+        ));
+        assert_eq!(catalog.listed(1).path, "task filter");
+        let parsed = |text| catalog.parse(text);
         assert_eq!(
             parsed("Task Filter status=done"),
             Some((1, vec![(0, "done".into())]))
@@ -361,25 +539,106 @@ mod tests {
         assert_eq!(parsed("taskfilter "), None);
     }
 
+    /// The root has `new` and group `project`, which has `open` and group
+    /// `backup`, which has `restore`.
+    fn nested() -> Catalog {
+        Catalog::new(Group::root(
+            vec![named("new")],
+            vec![group(
+                "project",
+                vec![named("open")],
+                vec![group("backup", vec![named("restore")], Vec::new())],
+            )],
+        ))
+    }
+
     #[test]
-    fn search_ignores_case_and_keeps_order() {
-        let commands = [
-            Command {
-                name: "new",
-                ..command(&[])
-            },
-            Command {
-                name: "Rename",
-                ..command(&[])
-            },
-            Command {
-                name: "clear",
-                ..command(&[])
-            },
-        ];
-        assert_eq!(search(&commands, "nAM"), [1]);
-        assert_eq!(search(&commands, "e"), [0, 1, 2]);
-        assert_eq!(search(&commands, ""), [0, 1, 2]);
-        assert!(search(&commands, "x").is_empty());
+    fn nested_groups_name_their_commands() {
+        let catalog = nested();
+        assert_eq!(catalog.listed(2).path, "project backup restore");
+        assert_eq!(catalog.group(2).path, "project backup");
+        assert_eq!(
+            catalog.parse("project backup restore ").map(|(i, _)| i),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn locate_follows_the_groups_typed() {
+        let catalog = nested();
+        assert_eq!(catalog.locate(""), (Catalog::ROOT, ""));
+        assert_eq!(catalog.locate("proj"), (Catalog::ROOT, "proj"));
+        assert_eq!(catalog.locate("project"), (Catalog::ROOT, "project"));
+        assert_eq!(catalog.locate("Project "), (1, ""));
+        assert_eq!(catalog.locate("project  op"), (1, "op"));
+        assert_eq!(catalog.locate("project backup re"), (2, "re"));
+        // Not a group: searched for as it is.
+        assert_eq!(catalog.locate("new x"), (Catalog::ROOT, "new x"));
+    }
+
+    #[test]
+    fn list_shows_commands_before_groups() {
+        let catalog = Catalog::new(Group::root(
+            Vec::new(),
+            vec![group(
+                "project",
+                Vec::new(),
+                vec![group("a", vec![named("b")], Vec::new())],
+            )],
+        ));
+        assert_eq!(catalog.list(Catalog::ROOT, ""), [Item::Group(1)]);
+        let catalog = nested();
+        assert_eq!(catalog.list(1, ""), [Item::Command(1), Item::Group(2)]);
+        assert_eq!(catalog.list(1, "BACK"), [Item::Group(2)]);
+        assert_eq!(
+            catalog.list(Catalog::ROOT, "e"),
+            [Item::Command(0), Item::Group(1)]
+        );
+        // Only the group's own: `restore` is further in.
+        assert!(catalog.list(Catalog::ROOT, "restore").is_empty());
+    }
+
+    #[test]
+    fn list_shows_sections_last() {
+        let catalog = Catalog::new(Group::root(
+            vec![
+                Command {
+                    section: Some("Test"),
+                    ..named("dialog")
+                },
+                Command {
+                    section: Some("Other"),
+                    ..named("quit")
+                },
+                named("new"),
+                Command {
+                    section: Some("Test"),
+                    ..named("notice")
+                },
+            ],
+            vec![
+                Group {
+                    section: Some("Other"),
+                    ..group("view", Vec::new(), Vec::new())
+                },
+                group("project", Vec::new(), Vec::new()),
+                Group {
+                    section: Some("Test"),
+                    ..group("debug", Vec::new(), Vec::new())
+                },
+            ],
+        ));
+        assert_eq!(
+            catalog.list(Catalog::ROOT, ""),
+            [
+                Item::Command(2),
+                Item::Group(2),
+                Item::Command(0),
+                Item::Command(3),
+                Item::Group(3),
+                Item::Command(1),
+                Item::Group(1),
+            ]
+        );
     }
 }

@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use crate::components::scroll_area::ScrollArea;
-use crate::model::command::{Arg, ArgKind, Command};
+use crate::model::command::{Arg, ArgKind, Command, ListedGroup};
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{surface, text};
 
@@ -42,7 +42,7 @@ pub fn list_box(scroll: &ScrollHandle, rows: Vec<AnyElement>) -> Div {
         )
 }
 
-pub fn group_header(name: &'static str) -> Div {
+pub fn section_header(name: &'static str) -> Div {
     div()
         .px_3()
         .pt_1()
@@ -54,8 +54,8 @@ pub fn group_header(name: &'static str) -> Div {
 }
 
 /// Like a Discord slash command: its name, then the arguments it needs and a
-/// count of the optional ones, with its group at the right; its description
-/// below.
+/// count of the optional ones, with its section at the right; its
+/// description below.
 pub fn command_item(id: impl Into<ElementId>, command: &Command, selected: bool) -> Stateful<Div> {
     let optional = command.optional_count();
     let title = div()
@@ -101,8 +101,27 @@ pub fn command_item(id: impl Into<ElementId>, command: &Command, selected: bool)
 
     item(id, selected)
         .group(ITEM)
-        .child(title_line(title, command.group))
+        .child(title_line(title, command.section.unwrap_or("")))
         .child(description(command.description))
+}
+
+/// Its name, with a mark that it holds more, and its section at the right;
+/// its description below.
+pub fn group_item(id: impl Into<ElementId>, group: &ListedGroup, selected: bool) -> Stateful<Div> {
+    let title = div()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(text::PRIMARY))
+                .child(group.name),
+        )
+        .child(div().text_color(primary(0.5)).child("\u{203a}"));
+    item(id, selected)
+        .child(title_line(title, group.section.unwrap_or("")))
+        .child(description(group.description))
 }
 
 /// An argument to add: its name, what it takes and its description.

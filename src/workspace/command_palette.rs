@@ -6,13 +6,13 @@ use gpui::{
 };
 
 use super::command_list::{
-    arg_item, choice_item, command_item, group_header, info_item, list_box, primary,
+    arg_item, choice_item, command_item, group_item, info_item, list_box, primary, section_header,
 };
 use crate::components::text_input::{
     Edited, Submit, TextInput, next_boundary, next_word_end, previous_boundary,
     previous_word_start,
 };
-use crate::model::command::{Arg, Command, Run, parse, parse_args, search};
+use crate::model::command::{Arg, Catalog, Item, Run, parse_args};
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, DANGER, surface, text};
 
@@ -64,8 +64,9 @@ actions!(
 /// so pasting that picks the command and fills its fields.
 pub struct CommandPalette {
     focus_handle: FocusHandle,
-    commands: Vec<Command>,
-    /// The search; once a command is picked, its name.
+    commands: Catalog,
+    /// The search, after the names of the groups it's in; once a command is
+    /// picked, its full name.
     query: Entity<TextInput>,
     picked: Option<usize>,
     fields: Vec<Field>,
@@ -183,6 +184,7 @@ enum Row {
     Header(&'static str),
     /// Into `commands`.
     Command(usize),
+    Group(usize),
     Choice(&'static str),
     /// A missing argument to add, and where it is in the command's `args`.
     Option(usize, &'static Arg),
@@ -191,12 +193,15 @@ enum Row {
 
 impl Row {
     fn can_pick(self) -> bool {
-        matches!(self, Row::Command(_) | Row::Choice(_) | Row::Option(..))
+        matches!(
+            self,
+            Row::Command(_) | Row::Group(_) | Row::Choice(_) | Row::Option(..)
+        )
     }
 }
 
 impl CommandPalette {
-    pub fn new(commands: Vec<Command>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(commands: Catalog, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| TextInput::new("", cx).plain());
         let tail = cx.new(|cx| TextInput::new("", cx).plain().fit_width());
         let _subscriptions = vec![
@@ -247,11 +252,14 @@ impl CommandPalette {
     }
 
     /// The name is shown as a word among the fields once picked, rather
-    /// than filling the line; what it acts on fainter than what it does.
+    /// than filling the line; its groups' names fainter than its own.
     fn set_picked(&mut self, picked: Option<usize>, cx: &mut Context<Self>) {
         self.picked = picked;
         // After the `:`.
-        let faded = picked.map(|command| 1..1 + self.commands[command].verb_start());
+        let faded = picked.map(|command| {
+            let path = &self.commands.listed(command).path;
+            1..1 + path.rfind(' ').map_or(0, |space| space + 1)
+        });
         self.query.update(cx, |query, cx| {
             query.set_fit_width(picked.is_some(), cx);
             query.set_faded(faded, cx);
@@ -269,7 +277,7 @@ impl CommandPalette {
     ) {
         self.unpick(cx);
         self.set_picked(Some(command), cx);
-        let args = self.commands[command].args;
+        let args = self.commands.command(command).args;
         let given = |index: usize| {
             values
                 .iter()
@@ -291,7 +299,7 @@ impl CommandPalette {
         // Required first, as the list shows them; then the optional ones
         // given, in the order of `args`.
         self.fields.sort_by_key(|field| field.arg.optional);
-        let name = format!(":{}", self.commands[command].name);
+        let name = format!(":{}", self.commands.listed(command).path);
         self.query.update(cx, |query, cx| query.set_text(name, cx));
         let empty = self
             .fields
@@ -353,7 +361,7 @@ impl CommandPalette {
             let i = match self.fields.iter().position(|field| field.index == index) {
                 Some(i) => i,
                 None => {
-                    let arg = &self.commands[command].args[index];
+                    let arg = &self.commands.command(command).args[index];
                     self.insert_field(index, arg, window, cx)
                 }
             };
@@ -482,7 +490,9 @@ impl CommandPalette {
         };
         // A space after a command's name picks it, as in Discord; so does
         // pasting one with its arguments, as copied (its `:` too, maybe).
-        let parsed = parse(&self.commands, query.strip_prefix(':').unwrap_or(query));
+        let parsed = self
+            .commands
+            .parse(query.strip_prefix(':').unwrap_or(query));
         if let Some(picked) = self.picked {
             // A space after the picked name keeps what's typed, and brings
             // back any required field that was removed.
@@ -510,7 +520,7 @@ impl CommandPalette {
     fn tail_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.tail.read(cx).text().clone();
         if let Some(command) = self.picked {
-            let values = parse_args(&self.commands[command], &typed);
+            let values = parse_args(self.commands.command(command), &typed);
             if !values.is_empty() {
                 self.fill_fields(values, window, cx);
                 return;
@@ -534,7 +544,8 @@ impl CommandPalette {
         let Some(command) = self.picked else {
             return Vec::new();
         };
-        self.commands[command]
+        self.commands
+            .command(command)
             .args
             .iter()
             .enumerate()
@@ -556,19 +567,24 @@ impl CommandPalette {
             Position::Search => {
                 let query = self.query.read(cx).text();
                 let query = query.strip_prefix(':').unwrap_or(query);
-                let mut group = None;
-                for command in search(&self.commands, query) {
-                    let group_name = self.commands[command].group;
-                    if group != Some(group_name) {
-                        group = Some(group_name);
-                        rows.push(Row::Header(group_name));
+                let (group, search) = self.commands.locate(query);
+                let mut section = None;
+                for item in self.commands.list(group, search) {
+                    // Those without a section come first, so need no header.
+                    let item_section = self.commands.section(item);
+                    if item_section != section {
+                        section = item_section;
+                        rows.extend(section.map(Row::Header));
                     }
-                    rows.push(Row::Command(command));
+                    rows.push(match item {
+                        Item::Command(i) => Row::Command(i),
+                        Item::Group(i) => Row::Group(i),
+                    });
                 }
             }
             Position::Name => {
                 if let Some(command) = self.picked {
-                    rows.push(Row::Header(self.commands[command].group));
+                    rows.extend(self.commands.command(command).section.map(Row::Header));
                     rows.push(Row::Command(command));
                 }
             }
@@ -660,10 +676,11 @@ impl CommandPalette {
         match (position, highlighted) {
             (Position::Search, Some(Row::Command(command))) => {
                 self.pick(command, Vec::new(), window, cx);
-                if self.commands[command].args.is_empty() {
+                if self.commands.command(command).args.is_empty() {
                     self.run(window, cx);
                 }
             }
+            (Position::Search, Some(Row::Group(group))) => self.enter_group(group, window, cx),
             (Position::Search, _) => {}
             (Position::Field(i), Some(Row::Choice(choice)))
                 if !self.fields[i]
@@ -687,7 +704,7 @@ impl CommandPalette {
         let Some(command) = self.picked else {
             return;
         };
-        let command = &self.commands[command];
+        let command = self.commands.command(command);
         let values = self.values(cx);
         let typed: Vec<(usize, &str)> = values
             .iter()
@@ -715,6 +732,13 @@ impl CommandPalette {
         }
     }
 
+    /// Lists `group`'s items, as typing its name and a space would.
+    fn enter_group(&mut self, group: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let text = format!(":{} ", self.commands.group(group).path);
+        self.query.update(cx, |query, cx| query.set_text(text, cx));
+        self.focus(Position::Search, window, cx);
+    }
+
     /// Fills field `i` with `choice` and goes on to the next.
     fn take_choice(
         &mut self,
@@ -738,6 +762,7 @@ impl CommandPalette {
             (Position::Search, Some(Row::Command(command))) => {
                 self.pick(command, Vec::new(), window, cx)
             }
+            (Position::Search, Some(Row::Group(group))) => self.enter_group(group, window, cx),
             (Position::Name, _) => self.focus(self.after_field(None), window, cx),
             (Position::Field(i), Some(Row::Choice(choice))) => {
                 self.take_choice(i, choice, window, cx)
@@ -1425,13 +1450,22 @@ impl CommandPalette {
             .map(|(row, &kind)| {
                 let selected = highlighted == Some(row);
                 match kind {
-                    Row::Header(name) => group_header(name)
+                    Row::Header(name) => section_header(name)
                         .when(row > 0, |d| d.mt_4())
                         .into_any_element(),
-                    Row::Command(command) => {
-                        command_item(("command", command), &self.commands[command], selected)
+                    Row::Command(command) => command_item(
+                        ("command", command),
+                        self.commands.command(command),
+                        selected,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.take_command(command, window, cx)
+                    }))
+                    .into_any_element(),
+                    Row::Group(group) => {
+                        group_item(("group", group), self.commands.group(group), selected)
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.take_command(command, window, cx)
+                                this.enter_group(group, window, cx)
                             }))
                             .into_any_element()
                     }

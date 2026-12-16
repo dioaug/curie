@@ -9,7 +9,7 @@ use crate::mode::{Mode, WorkspaceMode};
 use crate::theme::colors::{UNSAVED, text};
 
 const HEIGHT: Pixels = px(50.);
-const PADDING: Pixels = px(24.);
+const PADDING: Pixels = px(16.);
 
 /// The command input's height, while it's on one line.
 pub const COMMAND_HEIGHT: Pixels = px(38.);

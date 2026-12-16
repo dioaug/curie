@@ -22,11 +22,11 @@ use crate::components::icon_button::IconButton;
 use crate::components::key_hint::key_hint;
 use crate::components::scroll_area::{EDGE_FADE, ScrollArea, ScrollbarVisibility, scroll_y};
 use crate::components::text_input::{Edited, Submit, TextInput};
+use crate::layout::footer::Footer;
 use crate::layout::main_content::{
-    CONTENT_MAX_WIDTH, FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, faded_in_switch_mode,
-    in_column, main_content, main_content_footer, main_content_header, main_content_wrapper,
+    CONTENT_MAX_WIDTH, ROOT_PADDING, WIDE_PADDING, faded_in_switch_mode,
+    in_column, main_content, main_content_header, main_content_wrapper,
 };
-use crate::layout::mode_badge::mode_badge;
 use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::task::{Filter, Task, Tasks};
@@ -190,6 +190,20 @@ impl TaskListView {
     pub fn in_dialog(mut self, dialog: EntityId) -> Self {
         self.dialog = Some(dialog);
         self
+    }
+
+    pub fn footer(&self, cx: &mut Context<Self>) -> Footer {
+        let view = cx.entity().downgrade();
+        Footer::new(self.mode, self.workspace_mode).tabs(view_tabs(
+            "filters",
+            self.filter,
+            |filter| self.tasks.count(filter),
+            |_| false,
+            move |filter, window, cx| {
+                view.update(cx, |this, cx| this.set_filter(filter, window, cx))
+                    .ok();
+            },
+        ))
     }
 
     /// How far the list's ends fade: less in a dialog, which is short.
@@ -696,31 +710,8 @@ impl Render for TaskListView {
                 }
             });
 
-        let mode_indicator = mode_badge(self.mode, self.workspace_mode);
-        let view = cx.entity().downgrade();
-        let filter_tabs = view_tabs(
-            "filters",
-            self.filter,
-            |filter| self.tasks.count(filter),
-            |_| false,
-            move |filter, window, cx| {
-                view.update(cx, |this, cx| this.set_filter(filter, window, cx))
-                    .ok();
-            },
-        );
-
-        let footer = div()
-            .px(FOOTER_PADDING - ROOT_PADDING)
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(mode_indicator)
-            .child(filter_tabs);
-
         let in_dialog = self.dialog.is_some();
         self.on_actions(main_content_wrapper(), cx)
-            // Under the dialog's other content: the height it leaves.
-            .when(in_dialog, |d| d.h_auto().flex_1().min_h_0())
             .track_focus(&self.focus_handle)
             // Dropping anywhere ends a drag; the task has already moved.
             // Heard wherever the pointer is, even outside the list.
@@ -785,7 +776,8 @@ impl Render for TaskListView {
                 ),
                 self.workspace_mode,
             ))
-            .child(main_content_footer(footer, None))
+            // Elsewhere, the workspace shows it.
+            .when(in_dialog, |d| d.child(self.footer(cx)))
             .children(drag_preview)
             .children(selection_box)
             .when(self.box_select.is_some(), |d| {

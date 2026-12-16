@@ -14,8 +14,8 @@ use crate::components::confirm_dialog::{NextButton, PressButton, PrevButton};
 use crate::workspace::command_palette::{
     Back, Confirm, CopyAll, CutAll, DeleteSelection, ExtendEnd, ExtendHome, ExtendLeft,
     ExtendRight, ExtendWordLeft, ExtendWordRight, MoveEnd, MoveHome, MoveLeft, MoveRight,
-    MoveWordLeft, MoveWordRight, NextField, PasteOver, PrevField, SelectAll, SelectNext,
-    SelectPrev,
+    MoveWordLeft, MoveWordRight, NextField, PasteOver, PrevField, SelectAbove, SelectAll,
+    SelectBelow,
 };
 use crate::workspace::views::board::{
     MoveCardDown, MoveCardLeft, MoveCardRight, MoveCardUp, MoveColumnLeft, MoveColumnRight,
@@ -52,17 +52,12 @@ fn bindings() -> Vec<KeyBinding> {
     const BOARD_TYPING: &str = "Board && (mode == edit || mode == new)";
 
     vec![
-        // A dialog keeps the keys till it's closed, but for the command
-        // palette.
-        KeyBinding::new(
-            "ctrl-s",
-            ToggleSwitchMode,
-            Some("Workspace && (mode == command || !Dialog)"),
-        ),
+        // A dialog keeps the keys till it's closed.
+        KeyBinding::new("ctrl-s", ToggleSwitchMode, Some("Workspace && !Dialog")),
         KeyBinding::new(
             ":",
             CommandMode,
-            Some("Workspace && mode != switch && !TextInput && !Dialog"),
+            Some("Workspace && mode != switch && mode != command && !TextInput && !Dialog"),
         ),
         KeyBinding::new("escape", Cancel, Some("Dialog")),
         KeyBinding::new("h", PrevButton, Some("ConfirmDialog")),
@@ -75,12 +70,13 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", NextButton, Some("ConfirmDialog")),
         KeyBinding::new("enter", PressButton, Some("ConfirmDialog")),
         KeyBinding::new("space", PressButton, Some("ConfirmDialog")),
+        KeyBinding::new("escape", Cancel, Some("Workspace && mode == command")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == edit")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == new")),
-        KeyBinding::new("down", SelectNext, Some("CommandPalette")),
-        KeyBinding::new("up", SelectPrev, Some("CommandPalette")),
-        KeyBinding::new("ctrl-j", SelectNext, Some("CommandPalette")),
-        KeyBinding::new("ctrl-k", SelectPrev, Some("CommandPalette")),
+        KeyBinding::new("down", SelectBelow, Some("CommandPalette")),
+        KeyBinding::new("up", SelectAbove, Some("CommandPalette")),
+        KeyBinding::new("ctrl-j", SelectBelow, Some("CommandPalette")),
+        KeyBinding::new("ctrl-k", SelectAbove, Some("CommandPalette")),
         KeyBinding::new("tab", NextField, Some("CommandPalette")),
         KeyBinding::new("ctrl-space", NextField, Some("CommandPalette")),
         KeyBinding::new("shift-tab", PrevField, Some("CommandPalette")),
@@ -245,12 +241,11 @@ mod tests {
     const EDIT: &[&str] = &["Workspace", "TaskList mode=edit", "TextInput"];
     const NEW: &[&str] = &["Workspace", "TaskList mode=new", "TextInput"];
     const SWITCH: &[&str] = &["Workspace mode=switch"];
-    const COMMAND: &[&str] =
-        &["Workspace mode=command", "Dialog", "CommandPalette", "TextInput"];
+    const COMMAND: &[&str] = &["Workspace mode=command", "CommandPalette", "TextInput"];
     const DIALOG: &[&str] = &["Workspace", "Dialog"];
     const CONFIRM: &[&str] = &["Workspace", "Dialog", "ConfirmDialog"];
     /// A selection across the palette's fields: the palette has the keys.
-    const PALETTE: &[&str] = &["Workspace mode=command", "Dialog", "CommandPalette"];
+    const PALETTE: &[&str] = &["Workspace mode=command", "CommandPalette"];
     /// A sidebar item's title being edited.
     const TITLE: &[&str] = &["Workspace mode=edit", "TextInput"];
     /// A new sidebar item's title being typed.
@@ -459,8 +454,10 @@ mod tests {
 
     #[test]
     fn the_command_palette_has_its_own_keys() {
-        assert!(runs("down", COMMAND, &SelectNext));
-        assert!(runs("up", COMMAND, &SelectPrev));
+        assert!(runs("escape", COMMAND, &Cancel));
+        assert!(runs("escape", PALETTE, &Cancel));
+        assert!(runs("down", COMMAND, &SelectBelow));
+        assert!(runs("up", COMMAND, &SelectAbove));
         assert!(runs("tab", COMMAND, &NextField));
         assert!(runs("ctrl-space", COMMAND, &NextField));
         assert!(runs("ctrl-space", PALETTE, &NextField));
@@ -565,8 +562,8 @@ mod tests {
             assert!(runs("ctrl-j", contexts, &MoveDown));
             assert!(runs("ctrl-k", contexts, &MoveUp));
         }
-        assert!(runs("ctrl-j", COMMAND, &SelectNext));
-        assert!(runs("ctrl-k", COMMAND, &SelectPrev));
+        assert!(runs("ctrl-j", COMMAND, &SelectBelow));
+        assert!(runs("ctrl-k", COMMAND, &SelectAbove));
         assert!(action_for("ctrl-j", EDIT).is_none());
     }
 

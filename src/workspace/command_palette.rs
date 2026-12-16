@@ -8,11 +8,11 @@ use gpui::{
 use super::command_list::{
     arg_item, choice_item, command_item, group_item, info_item, list_box, primary, section_header,
 };
-use crate::components::dialog::Dialog;
 use crate::components::text_input::{
     Edited, Submit, TextInput, next_boundary, next_word_end, previous_boundary,
     previous_word_start,
 };
+use crate::layout::footer::COMMAND_HEIGHT;
 use crate::model::command::{Arg, Catalog, Item, Run, parse_args};
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, DANGER, surface, text};
@@ -20,9 +20,9 @@ use crate::theme::colors::{ACCENT, DANGER, surface, text};
 actions!(
     command_palette,
     [
-        /// Highlights the list's next item.
-        SelectNext,
-        SelectPrev,
+        /// Highlights the list's item below, or the one above.
+        SelectBelow,
+        SelectAbove,
         /// Takes the list's highlighted item, or goes to the next field.
         NextField,
         PrevField,
@@ -56,8 +56,13 @@ actions!(
     ]
 );
 
-/// Command mode's input and the list below it, like Discord's slash
-/// commands. The input's text starts with `:`, as in Vim; erasing that emits
+/// The most it grows, up over the view, before its list scrolls.
+const MAX_HEIGHT: Pixels = px(530.);
+/// Left clear above it in a short window, and below it in the footer.
+const WINDOW_MARGIN: Pixels = px(64.);
+
+/// Command mode's input, in the footer, and the list above it, like Discord's
+/// slash commands. The input's text starts with `:`, as in Vim; erasing that emits
 /// `DismissEvent`. The rest searches the commands. Picking one puts a field for
 /// each argument it needs in the input, and a count of the optional ones;
 /// past the fields, the list offers the rest. A selection can run from one
@@ -83,7 +88,7 @@ pub struct CommandPalette {
     /// The field whose box was clicked, for the input box's listener, which
     /// runs after the box's.
     clicked_field: Option<usize>,
-    /// Among the list's items that can be picked.
+    /// Among the list's items that can be picked, from the bottom up.
     selected: usize,
     list_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -116,7 +121,7 @@ impl RunCommand {
 }
 
 impl EventEmitter<RunCommand> for CommandPalette {}
-/// The `:` was erased, or there was a click outside.
+/// The `:` was erased.
 impl EventEmitter<DismissEvent> for CommandPalette {}
 
 /// Which input has the keys; ordered as they're shown.
@@ -181,6 +186,8 @@ fn step_in(text: &str, offset: usize, step: Step, forward: bool) -> usize {
 #[derive(Clone, Copy)]
 enum Row {
     Header(&'static str),
+    /// Over rows without a header, below a group with one.
+    Gap,
     /// Into `commands`.
     Command(usize),
     Group(usize),
@@ -197,6 +204,25 @@ impl Row {
             Row::Command(_) | Row::Group(_) | Row::Choice(_) | Row::Option(..)
         )
     }
+}
+
+/// The other way up, for a list that starts at the input, below it: the first
+/// row is the last. A header stays above its rows; those without one, which
+/// come first, get a gap above them, not to look like part of the next group.
+fn bottom_up(rows: Vec<Row>) -> Vec<Row> {
+    let mut flipped = Vec::with_capacity(rows.len());
+    let mut header = None;
+    for row in rows {
+        if matches!(row, Row::Header(_)) {
+            let above = header.replace(row);
+            flipped.extend(above.or((!flipped.is_empty()).then_some(Row::Gap)));
+        } else {
+            flipped.push(row);
+        }
+    }
+    flipped.extend(header);
+    flipped.reverse();
+    flipped
 }
 
 impl CommandPalette {
@@ -477,7 +503,7 @@ impl CommandPalette {
 
     fn reset_selection(&mut self, cx: &mut Context<Self>) {
         self.selected = 0;
-        self.list_scroll.set_offset(Point::default());
+        self.list_scroll.scroll_to_bottom();
         cx.notify();
     }
 
@@ -560,6 +586,7 @@ impl CommandPalette {
             .collect()
     }
 
+    /// As they're shown, from the top.
     fn rows(&self, position: Position, cx: &App) -> Vec<Row> {
         let mut rows = Vec::new();
         match position {
@@ -619,7 +646,7 @@ impl CommandPalette {
                 }
             }
         }
-        rows
+        bottom_up(rows)
     }
 
     /// The highlighted row, and where it is among `rows`.
@@ -629,6 +656,7 @@ impl CommandPalette {
             .copied()
             .enumerate()
             .filter(|(_, row)| row.can_pick())
+            .rev()
             .nth(self.selected.min(count.checked_sub(1)?))
     }
 
@@ -640,14 +668,14 @@ impl CommandPalette {
         }
         let from = self.selected.min(count - 1);
         self.selected = if down {
-            (from + 1) % count
-        } else {
             (from + count - 1) % count
+        } else {
+            (from + 1) % count
         };
         if let Some((row, _)) = self.highlighted(&rows) {
             // Going up, the group's header comes into view too.
             let header_above = row > 0 && matches!(rows[row - 1], Row::Header(_));
-            let target = if self.selected < from && header_above {
+            let target = if self.selected > from && header_above {
                 row - 1
             } else {
                 row
@@ -1452,6 +1480,7 @@ impl CommandPalette {
                     Row::Header(name) => section_header(name)
                         .when(row > 0, |d| d.mt_4())
                         .into_any_element(),
+                    Row::Gap => div().flex_none().h_4().into_any_element(),
                     Row::Command(command) => command_item(
                         ("command", command),
                         self.commands.command(command),
@@ -1523,16 +1552,16 @@ impl Render for CommandPalette {
         let position = self.position(window, cx);
         let rows = self.rows(position, cx);
         let list = (!rows.is_empty()).then(|| self.render_list(&rows, position, cx));
-        let joined = list.is_some();
-        let content = div()
+        let max_height = MAX_HEIGHT.min(window.viewport_size().height - WINDOW_MARGIN);
+        div()
             .track_focus(&self.focus_handle)
             .key_context("CommandPalette")
             .on_action(
-                cx.listener(|this, _: &SelectNext, window, cx| {
+                cx.listener(|this, _: &SelectBelow, window, cx| {
                     this.move_selection(true, window, cx)
                 }),
             )
-            .on_action(cx.listener(|this, _: &SelectPrev, window, cx| {
+            .on_action(cx.listener(|this, _: &SelectAbove, window, cx| {
                 this.move_selection(false, window, cx)
             }))
             .on_action(cx.listener(Self::next_field))
@@ -1583,21 +1612,42 @@ impl Render for CommandPalette {
             }))
             .on_action(cx.listener(|this, _: &Confirm, window, cx| this.enter(window, cx)))
             .on_key_down(cx.listener(Self::key_down))
-            // Shrinks to fit the panel, so the list scrolls.
-            .min_h_0()
+            // Up from the bottom of its place in the footer.
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .max_h(max_height)
             .flex()
             .flex_col()
+            .gap_2()
+            // Keeps the pointer from the view under it, and the keys in the
+            // input, for a click on the list or the gap.
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .when_some(list, |d, list| {
+                d.child(
+                    div()
+                        // Shrinks to fit, so the list scrolls.
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .rounded_xl()
+                        .shadow_lg()
+                        .child(list),
+                )
+            })
             .child(
                 div()
-                    .px_3()
-                    .py_2()
-                    .map(|d| {
-                        if joined {
-                            d.rounded_t_xl()
-                        } else {
-                            d.rounded_xl()
-                        }
-                    })
+                    .flex_none()
+                    .min_h(COMMAND_HEIGHT)
+                    .px_2()
+                    .py(px(3.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .text_sm()
+                    .rounded_xl()
                     .border(BORDER_WIDTH)
                     .border_color(rgb(ACCENT))
                     .bg(rgb(surface::BASE))
@@ -1611,18 +1661,38 @@ impl Render for CommandPalette {
                     .child(self.render_input(position, cx))
                     .when(self.drag.is_some(), |d| d.child(self.drag_listener(cx))),
             )
-            .when_some(list, |d, list| {
-                d.child(
-                    div()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .child(list),
-                )
-            });
-        Dialog::new(content)
-            .undimmed()
-            .on_dismiss(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_goes_up_from_the_input_with_headers_above_their_rows() {
+        let flipped = |rows: Vec<Row>| -> Vec<String> {
+            bottom_up(rows)
+                .into_iter()
+                .map(|row| match row {
+                    Row::Header(name) => name.to_owned(),
+                    Row::Gap => "gap".to_owned(),
+                    Row::Command(i) => i.to_string(),
+                    _ => unreachable!(),
+                })
+                .collect()
+        };
+        assert_eq!(
+            flipped(vec![
+                Row::Command(0),
+                Row::Header("A"),
+                Row::Command(1),
+                Row::Command(2),
+                Row::Header("B"),
+                Row::Command(3),
+            ]),
+            ["B", "3", "A", "2", "1", "gap", "0"]
+        );
+        assert_eq!(flipped(vec![Row::Header("A"), Row::Command(0)]), ["A", "0"]);
+        assert!(flipped(Vec::new()).is_empty());
     }
 }

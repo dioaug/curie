@@ -4,6 +4,7 @@ use super::views::board::BoardView;
 use super::views::task_list::TaskListView;
 use super::views::type_picker::TypePicker;
 use crate::components::confirm_dialog::deletion_description;
+use crate::layout::footer::Footer;
 use crate::mode::WorkspaceMode;
 use crate::project::file::Content;
 
@@ -83,6 +84,15 @@ impl EntryView {
             EntryView::None(_) => {}
             EntryView::Tasks(view) => view.update(cx, |view, cx| view.stop_typing(cx)),
             EntryView::Board(view) => view.update(cx, |view, cx| view.stop_typing(cx)),
+        }
+    }
+
+    /// To be shown under it.
+    pub fn footer(&self, cx: &mut App) -> Footer {
+        match self {
+            EntryView::None(view) => view.read(cx).footer(),
+            EntryView::Tasks(view) => view.update(cx, |view, cx| view.footer(cx)),
+            EntryView::Board(view) => view.update(cx, |view, cx| view.footer(cx)),
         }
     }
 

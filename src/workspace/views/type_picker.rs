@@ -6,11 +6,10 @@ use gpui::{
 use crate::actions::{MoveDown, MoveToBottom, MoveToTop, MoveUp};
 use crate::assets::PLACEHOLDER_ICON;
 use crate::components::dialogs;
+use crate::layout::footer::Footer;
 use crate::layout::main_content::{
-    FOOTER_PADDING, ROOT_PADDING, faded_in_switch_mode, main_content, main_content_footer,
-    main_content_header, main_content_wrapper,
+    faded_in_switch_mode, main_content, main_content_header, main_content_wrapper,
 };
-use crate::layout::mode_badge::mode_badge;
 use crate::layout::sidebar::nav_button;
 use crate::mode::{Mode, WorkspaceMode};
 use crate::theme::colors::text;
@@ -68,6 +67,10 @@ impl TypePicker {
         cx.notify();
     }
 
+    pub fn footer(&self) -> Footer {
+        Footer::new(Mode::Normal, self.workspace_mode)
+    }
+
     fn move_cursor(&mut self, to: usize, cx: &mut Context<Self>) {
         self.cursor = to.min(ViewType::ALL.len() - 1);
         cx.notify();
@@ -99,11 +102,6 @@ impl Render for TypePicker {
             .text_base()
             .font_weight(FontWeight::BOLD)
             .child("Select the view type");
-        let footer = div()
-            .px(FOOTER_PADDING - ROOT_PADDING)
-            .flex()
-            .items_center()
-            .child(mode_badge(Mode::Normal, self.workspace_mode));
 
         main_content_wrapper()
             .key_context("TypePicker")
@@ -142,6 +140,5 @@ impl Render for TypePicker {
                 ),
                 self.workspace_mode,
             ))
-            .child(main_content_footer(footer, None))
     }
 }

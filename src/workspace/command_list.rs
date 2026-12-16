@@ -15,18 +15,17 @@ const ITEM: &str = "command-item";
 /// A ghost button's hover background, as in the dropdown menu.
 const HIGHLIGHT: u32 = 0xffffff19;
 
-/// Command mode's list, joined below its input. `rows` are the scroll
+/// Command mode's list, over its input. `rows` are the scroll
 /// handle's items, in order.
 pub fn list_box(scroll: &ScrollHandle, rows: Vec<AnyElement>) -> Div {
     div()
-        // Shrinks to fit the panel, once there are more than fit; then the
+        // Shrinks to fit the palette, once there are more than fit; then the
         // rows scroll.
         .min_h_0()
         .flex()
         .flex_col()
         .overflow_hidden()
-        // Joined to the input above it.
-        .rounded_b_xl()
+        .rounded_xl()
         .border(BORDER_WIDTH)
         // As the dropdown menu's.
         .border_color(rgb(surface::BORDER))

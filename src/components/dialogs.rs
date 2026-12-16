@@ -24,7 +24,7 @@ struct OpenDialog {
 
 /// A dialog was closed. With none left, nothing has the keys till they're
 /// given to something.
-pub struct Closed(pub EntityId);
+pub struct Closed;
 
 impl EventEmitter<Closed> for Dialogs {}
 
@@ -97,7 +97,7 @@ impl Dialogs {
     }
 
     /// Closes `dialog`, if it's open; those over it stay.
-    pub fn close(&mut self, dialog: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+    fn close(&mut self, dialog: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.stack.iter().position(|open| open.view.entity_id() == dialog) else {
             return;
         };
@@ -106,7 +106,7 @@ impl Dialogs {
         if i == self.stack.len() {
             self.focus_top(window);
         }
-        cx.emit(Closed(dialog));
+        cx.emit(Closed);
         cx.notify();
     }
 

@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, Axis, Context, Div, Entity, EntityId, FocusHandle, Focusable, KeyContext, ManagedView,
-    MouseButton, ScrollHandle, SharedString, Subscription, Task, Window, actions, prelude::*,
+    App, Axis, Context, DismissEvent, Div, Entity, FocusHandle, Focusable, KeyContext,
+    ManagedView, MouseButton, ScrollHandle, SharedString, Subscription, Task, Window, actions,
+    prelude::*,
 };
 
 use crate::actions::{
@@ -78,7 +79,7 @@ pub struct Workspace {
     /// When the keys last moved through the sidebar, to show its scrollbar.
     sidebar_moved_at: Option<Instant>,
     entries: Vec<Entry>,
-    /// Over everything; the command palette is one of them.
+    /// Over everything.
     dialogs: Entity<Dialogs>,
     notices: Entity<Notices>,
     /// Kept as it was given, but for `modified_at`, which follows the saves.
@@ -125,8 +126,11 @@ impl Workspace {
                     }
                 },
             ),
-            cx.subscribe_in(&dialogs, window, |this, _, &Closed(dialog), window, cx| {
-                this.dialog_closed(dialog, window, cx)
+            cx.subscribe_in(&command_palette, window, |this, _, _: &DismissEvent, window, cx| {
+                this.set_mode(None, window, cx)
+            }),
+            cx.subscribe_in(&dialogs, window, |this, _, _: &Closed, window, cx| {
+                this.dialog_closed(window, cx)
             }),
             cx.subscribe_in(&title_editor, window, |this, _, _: &Submit, window, cx| {
                 this.finish_title(window, cx);
@@ -143,7 +147,7 @@ impl Workspace {
             // which gpui reports as a blur too: the keys come back to it.
             cx.on_focus_out(&command_focus, window, |this, _, window, cx| {
                 if window.is_window_active() && this.mode == Some(WorkspaceMode::Command) {
-                    this.close_command_palette(window, cx);
+                    this.mode_ended(cx);
                 }
             }),
             cx.on_blur(&title_focus, window, |this, window, cx| {
@@ -329,14 +333,9 @@ impl Workspace {
         self.notices.update(cx, |notices, cx| notices.show(notice, cx));
     }
 
-    /// Closing the command palette, by any route, ends its mode. With no
-    /// dialog left, the keys go back to Switch mode, if it was on under them,
-    /// or to the open view.
-    fn dialog_closed(&mut self, dialog: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        if dialog == self.command_palette.entity_id() && self.mode == Some(WorkspaceMode::Command)
-        {
-            self.mode_ended(cx);
-        }
+    /// With no dialog left, the keys go back to Switch mode, if it was on
+    /// under them, or to the open view.
+    fn dialog_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if dialogs::is_open(cx) {
             return;
         }
@@ -346,12 +345,6 @@ impl Workspace {
             // Their inputs have them.
             Some(WorkspaceMode::Command | WorkspaceMode::Edit | WorkspaceMode::New) => {}
         }
-    }
-
-    fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let palette = self.command_palette.entity_id();
-        self.dialogs
-            .update(cx, |dialogs, cx| dialogs.close(palette, window, cx));
     }
 
     fn set_mode(
@@ -365,17 +358,12 @@ impl Workspace {
             self.save_title(window, cx);
         }
         // Set first: moving focus away from a mode's input calls `mode_ended`.
-        let left = std::mem::replace(&mut self.mode, mode);
-        if left == Some(WorkspaceMode::Command) {
-            self.close_command_palette(window, cx);
-        }
+        self.mode = mode;
         match mode {
             Some(WorkspaceMode::Switch) => window.focus(&self.focus_handle),
-            Some(WorkspaceMode::Command) => {
-                dialogs::open(self.command_palette.clone(), window, cx);
-                self.command_palette
-                    .update(cx, |palette, cx| palette.reset(window, cx))
-            }
+            Some(WorkspaceMode::Command) => self
+                .command_palette
+                .update(cx, |palette, cx| palette.reset(window, cx)),
             Some(WorkspaceMode::Edit | WorkspaceMode::New) => {
                 window.focus(&self.title_editor.focus_handle(cx))
             }
@@ -767,7 +755,15 @@ impl Workspace {
                 )
                 .reveal_scrollbar(self.sidebar_moved_at)
             })
-            .child(view_area(has_title_bar).child(self.open_view().to_any_view()))
+            .child(
+                view_area(has_title_bar)
+                    .child(self.open_view().to_any_view())
+                    // Outside the view, so its keys aren't the view's too.
+                    .child(self.open_view().footer(cx).when(
+                        self.mode == Some(WorkspaceMode::Command),
+                        |footer| footer.command(self.command_palette.clone()),
+                    )),
+            )
             // Last, so they paint (and take clicks) above everything else.
             .child(self.dialogs.clone())
             .child(self.notices.clone())

@@ -31,7 +31,7 @@ pub fn app_body(title_bar: bool) -> Div {
         .when(title_bar, |d| d.bg(rgb(surface::SIDEBAR)))
 }
 
-/// Holds the open view beside the sidebar. Under the app's own title bar its
+/// Holds the open view beside the sidebar, over its footer. Under the app's own title bar its
 /// top-left corner is rounded, so the view sits inset in the frame the title
 /// bar and the sidebar make.
 pub fn view_area(title_bar: bool) -> Div {
@@ -40,6 +40,7 @@ pub fn view_area(title_bar: bool) -> Div {
         .min_w_0()
         .h_full()
         .flex()
+        .flex_col()
         .bg(rgb(surface::BASE))
         .when(title_bar, |d| d.rounded_tl_lg())
 }

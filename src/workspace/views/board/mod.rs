@@ -24,11 +24,11 @@ use crate::components::scroll_area::{
     EDGE_FADE, ScrollArea, edge_fades, new_item_bounds, rerender_on_scroll_change, reveal,
 };
 use crate::components::text_input::{Submit, TextInput};
+use crate::layout::footer::Footer;
 use crate::layout::main_content::{
-    FOOTER_PADDING, ROOT_PADDING, WIDE_PADDING, faded_in_switch_mode, main_content,
-    main_content_footer, main_content_header, main_content_wrapper,
+    ROOT_PADDING, WIDE_PADDING, faded_in_switch_mode, main_content, main_content_header,
+    main_content_wrapper,
 };
-use crate::layout::mode_badge::mode_badge;
 use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::board::{Board, Card, CardRun, Column, join_runs, remove_runs, shift_runs};
@@ -786,6 +786,23 @@ impl BoardView {
         cx.notify();
     }
 
+    pub fn footer(&self, cx: &mut Context<Self>) -> Footer {
+        let columns = &self.board.columns;
+        let view = cx.entity().downgrade();
+        Footer::new(self.mode, self.workspace_mode).tabs(view_tabs(
+            "board-tabs",
+            self.tab,
+            |tab| match tab {
+                BoardTab::Cards => columns.iter().map(|column| column.cards.len()).sum(),
+                BoardTab::Columns => columns.len(),
+            },
+            |tab| !self.tab_enabled(tab),
+            move |tab, _, cx| {
+                view.update(cx, |this, cx| this.set_tab(tab, cx)).ok();
+            },
+        ))
+    }
+
     fn render_column(&self, c: usize, column: &Column, cx: &mut Context<Self>) -> AnyElement {
         // Muted while the sidebar or a dialog has the keys, as the task
         // list's cursor is.
@@ -1064,22 +1081,6 @@ impl Render for BoardView {
             columns.insert(self.new_at.min(columns.len()), self.render_new_column());
         }
 
-        let card_count: usize = self.board.columns.iter().map(|column| column.cards.len()).sum();
-        let column_count = self.board.columns.len();
-        let view = cx.entity().downgrade();
-        let tabs = view_tabs(
-            "board-tabs",
-            self.tab,
-            |tab| match tab {
-                BoardTab::Cards => card_count,
-                BoardTab::Columns => column_count,
-            },
-            |tab| !self.tab_enabled(tab),
-            move |tab, _, cx| {
-                view.update(cx, |this, cx| this.set_tab(tab, cx)).ok();
-            },
-        );
-
         let mut context = KeyContext::default();
         context.add("Board");
         context.set("tab", self.tab.context_name());
@@ -1228,16 +1229,6 @@ impl Render for BoardView {
                     },
                 ))
             })
-            .child(main_content_footer(
-                div()
-                    .px(FOOTER_PADDING - ROOT_PADDING)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(mode_badge(self.mode, self.workspace_mode))
-                    .child(tabs),
-                None,
-            ))
     }
 }
 

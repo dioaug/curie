@@ -9,8 +9,7 @@ use gpui::{
 type OnDismiss = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// Content in a panel over everything, the window dimmed behind it. By
-/// default it's shown as the command palette is: near the top, so it stays
-/// put as it grows. To be drawn last, so it's on top and takes the clicks.
+/// default it's near the top, so it stays put as it grows. To be drawn last, so it's on top and takes the clicks.
 #[derive(IntoElement)]
 pub struct Dialog {
     content: AnyElement,

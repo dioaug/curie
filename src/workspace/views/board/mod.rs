@@ -120,6 +120,31 @@ pub struct ShowCard {
 
 impl EventEmitter<ShowCard> for BoardView {}
 
+/// Asks the workspace to confirm deleting the selected columns, which
+/// `delete_selection` then does.
+pub struct ConfirmDelete {
+    pub title: String,
+    pub description: String,
+}
+
+impl ConfirmDelete {
+    fn new(columns: &[&Column]) -> Self {
+        let title = match columns {
+            [column] => format!("Delete \"{}\"?", column.title),
+            _ => format!("Delete {} columns?", columns.len()),
+        };
+        let cards: usize = columns.iter().map(|column| column.cards.len()).sum();
+        let description = match cards {
+            0 => "This can't be undone.".to_owned(),
+            1 => "1 card will be deleted too. This can't be undone.".to_owned(),
+            _ => format!("{cards} cards will be deleted too. This can't be undone."),
+        };
+        Self { title, description }
+    }
+}
+
+impl EventEmitter<ConfirmDelete> for BoardView {}
+
 /// A card's progress, changed by its tasks, as its bar slides to it.
 struct ProgressChange {
     column: usize,
@@ -489,8 +514,27 @@ impl BoardView {
         self.reveal_cursor(cx);
     }
 
+    /// Columns take their cards with them, so they're asked about first. The
+    /// selection stays meanwhile, and after, if they're kept.
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.tab {
+            BoardTab::Cards => self.delete_selection(window, cx),
+            BoardTab::Columns => {
+                let columns: Vec<&Column> = self
+                    .column_runs()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|column| self.board.columns.get(column))
+                    .collect();
+                if !columns.is_empty() {
+                    cx.emit(ConfirmDelete::new(&columns));
+                }
+            }
+        }
+    }
+
     /// The selected cards or columns; in Normal mode, the cursor's.
-    fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.tab {
             BoardTab::Cards => {
                 let runs = self.card_runs();
@@ -1122,9 +1166,7 @@ impl Render for BoardView {
             .on_action(
                 cx.listener(|this, _: &MoveCardRight, _, cx| this.move_cards_across(true, cx)),
             )
-            .on_action(cx.listener(|this, _: &Delete, window, cx| {
-                this.delete_selection(window, cx)
-            }))
+            .on_action(cx.listener(|this, _: &Delete, window, cx| this.delete(window, cx)))
             .on_action(cx.listener(|this, _: &OpenCard, _, cx| this.open_card(cx)))
             .on_action(cx.listener(|this, _: &Edit, window, cx| {
                 this.enter_mode(Mode::Edit, window, cx)
@@ -1248,5 +1290,41 @@ mod tests {
         assert!(CardField::Description.step(true) == CardField::Title);
         assert!(CardField::Title.step(false) == CardField::Description);
         assert!(CardField::Description.step(false) == CardField::Title);
+    }
+
+    #[test]
+    fn deleting_columns_says_what_goes() {
+        let column = |title: &str, cards: usize| Column {
+            title: title.to_owned(),
+            color: None,
+            cards: (0..cards)
+                .map(|_| Card {
+                    title: String::new(),
+                    description: None,
+                    priority: None,
+                    tasks: Tasks::new(Vec::new()),
+                })
+                .collect(),
+        };
+        let asks = |columns: &[&Column]| {
+            let ConfirmDelete { title, description } = ConfirmDelete::new(columns);
+            (title, description)
+        };
+        let (empty, one, two) = (column("To do", 0), column("Doing", 1), column("Done", 2));
+        assert_eq!(
+            asks(&[&empty]),
+            ("Delete \"To do\"?".into(), "This can't be undone.".into())
+        );
+        assert_eq!(
+            asks(&[&one]).1,
+            "1 card will be deleted too. This can't be undone."
+        );
+        assert_eq!(
+            asks(&[&empty, &one, &two]),
+            (
+                "Delete 3 columns?".into(),
+                "3 cards will be deleted too. This can't be undone.".into()
+            )
+        );
     }
 }

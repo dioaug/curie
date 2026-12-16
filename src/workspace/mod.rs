@@ -8,14 +8,15 @@ pub mod views;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, Context, DismissEvent, Div, Entity, FocusHandle, Focusable, KeyContext, ManagedView,
-    MouseButton, SharedString, Subscription, Task, Window, actions, div, prelude::*,
+    AnyView, App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable, KeyContext,
+    ManagedView, MouseButton, SharedString, Subscription, Task, Window, actions, div, prelude::*,
 };
 
 use crate::actions::{
     Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
 };
 use crate::assets::{PLACEHOLDER_ICON, entry_icon_path};
+use crate::components::confirm_dialog::ConfirmDialog;
 use crate::components::dialog::Dialog;
 use crate::components::notice::{Notice, Notices};
 use crate::components::text_input::{Submit, TextInput};
@@ -35,7 +36,7 @@ use command_palette::{CommandPalette, Dismiss, RunCommand};
 use entry::{Entry, EntryView};
 pub use opening::window_title;
 use views::board::card_dialog::CardDialog;
-use views::board::{BoardView, ShowCard};
+use views::board::{BoardView, ConfirmDelete, ShowCard};
 use views::task_list::TaskListView;
 use views::type_picker::{Picked, TypePicker, ViewType};
 
@@ -260,6 +261,7 @@ impl Workspace {
             Content::Board(board) => {
                 let board = cx.new(|cx| BoardView::new(board, window, cx));
                 self._subscriptions.push(Self::show_cards(&board, window, cx));
+                self._subscriptions.push(Self::confirm_deletes(&board, window, cx));
                 self._subscriptions.push(cx.observe(&board, |this, _, cx| this.save_soon(cx)));
                 EntryView::Board(board)
             }
@@ -274,6 +276,23 @@ impl Workspace {
         cx.subscribe_in(board, window, |this, board, card: &ShowCard, window, cx| {
             let (board, column, card) = (board.clone(), card.column, card.card);
             let dialog = cx.new(|cx| CardDialog::new(board, column, card, window, cx));
+            this.open_dialog(dialog, window, cx);
+        })
+    }
+
+    fn confirm_deletes(
+        board: &Entity<BoardView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(board, window, |this, board, ask: &ConfirmDelete, window, cx| {
+            let (title, description) = (ask.title.clone(), ask.description.clone());
+            let board = board.clone();
+            let delete = move |window: &mut Window, cx: &mut App| {
+                board.update(cx, |board, cx| board.delete_selection(window, cx))
+            };
+            let dialog =
+                cx.new(|cx| ConfirmDialog::new(title, description, delete, cx).danger());
             this.open_dialog(dialog, window, cx);
         })
     }

@@ -9,6 +9,9 @@ use gpui::{
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, DANGER, surface, text};
 
+/// Between a focused button and the outline around it.
+const FOCUS_GAP: Pixels = px(2.);
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
     Primary,
@@ -190,6 +193,7 @@ pub struct ButtonBase {
     ghost: bool,
     disabled: bool,
     selected: bool,
+    focused: bool,
     on_click: Option<ClickHandler>,
     on_press: Option<PressHandler>,
 }
@@ -204,6 +208,7 @@ impl ButtonBase {
             ghost: false,
             disabled: false,
             selected: false,
+            focused: false,
             on_click: None,
             on_press: None,
         }
@@ -225,6 +230,8 @@ impl ButtonBase {
         let on_press = self.on_press;
         div()
             .id(self.id)
+            // The focus outline is positioned against it.
+            .relative()
             .flex_none()
             .h(self.size.metrics().height)
             .flex()
@@ -239,6 +246,7 @@ impl ButtonBase {
                 colors.background
             })
             .text_color(colors.text)
+            .when(self.focused, |d| d.child(focus_outline()))
             .map(|d| {
                 if self.disabled {
                     d.opacity(0.5).cursor_not_allowed()
@@ -257,6 +265,23 @@ impl ButtonBase {
                 }
             })
     }
+}
+
+/// Around the button, a little apart: it shows whatever the button's color,
+/// and takes no space.
+fn focus_outline() -> Div {
+    // From inside the button's border.
+    let outside = -(BORDER_WIDTH * 2. + FOCUS_GAP);
+    div()
+        .absolute()
+        .top(outside)
+        .bottom(outside)
+        .left(outside)
+        .right(outside)
+        // The button's, and as much further out.
+        .rounded(px(6.) + BORDER_WIDTH + FOCUS_GAP)
+        .border(BORDER_WIDTH)
+        .border_color(rgb(ACCENT))
 }
 
 /// The options every kind of button takes. Import it to call them.
@@ -294,6 +319,13 @@ pub trait ButtonCommon: Sized {
     /// Keeps the hover color, e.g. while the menu it opens is open.
     fn selected(mut self, selected: bool) -> Self {
         self.base().selected = selected;
+        self
+    }
+
+    /// Outlined, as the one the keys act on. Only its look: whoever has the
+    /// keys presses it.
+    fn focused(mut self, focused: bool) -> Self {
+        self.base().focused = focused;
         self
     }
 

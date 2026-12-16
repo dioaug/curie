@@ -1,6 +1,7 @@
 pub mod box_select;
 pub mod button;
 pub mod checkbox;
+pub mod confirm_dialog;
 pub mod dialog;
 pub mod dropdown_menu;
 pub mod icon_button;

@@ -10,6 +10,7 @@ use crate::actions::{
     Cancel, Delete, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove,
     NewBelow, NextTab, PrevTab, ToggleVisual,
 };
+use crate::components::confirm_dialog::{NextButton, PressButton, PrevButton};
 use crate::workspace::command_palette::{
     Back, Confirm, CopyAll, CutAll, DeleteSelection, ExtendEnd, ExtendHome, ExtendLeft,
     ExtendRight, ExtendWordLeft, ExtendWordRight, MoveEnd, MoveHome, MoveLeft, MoveRight,
@@ -58,6 +59,16 @@ fn bindings() -> Vec<KeyBinding> {
             Some("Workspace && mode != switch && mode != command && !TextInput && !Dialog"),
         ),
         KeyBinding::new("escape", Cancel, Some("Dialog")),
+        KeyBinding::new("h", PrevButton, Some("ConfirmDialog")),
+        KeyBinding::new("left", PrevButton, Some("ConfirmDialog")),
+        KeyBinding::new("k", PrevButton, Some("ConfirmDialog")),
+        KeyBinding::new("up", PrevButton, Some("ConfirmDialog")),
+        KeyBinding::new("l", NextButton, Some("ConfirmDialog")),
+        KeyBinding::new("right", NextButton, Some("ConfirmDialog")),
+        KeyBinding::new("j", NextButton, Some("ConfirmDialog")),
+        KeyBinding::new("down", NextButton, Some("ConfirmDialog")),
+        KeyBinding::new("enter", PressButton, Some("ConfirmDialog")),
+        KeyBinding::new("space", PressButton, Some("ConfirmDialog")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == command")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == edit")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == new")),
@@ -230,6 +241,7 @@ mod tests {
     const SWITCH: &[&str] = &["Workspace mode=switch"];
     const COMMAND: &[&str] = &["Workspace mode=command", "CommandPalette", "TextInput"];
     const DIALOG: &[&str] = &["Workspace", "Dialog"];
+    const CONFIRM: &[&str] = &["Workspace", "Dialog", "ConfirmDialog"];
     /// A selection across the palette's fields: the palette has the keys.
     const PALETTE: &[&str] = &["Workspace mode=command", "CommandPalette"];
     /// A sidebar item's title being edited.
@@ -490,6 +502,22 @@ mod tests {
         assert!(runs("escape", DIALOG, &Cancel));
         for key in [":", "ctrl-s", "j", "ctrl-l"] {
             assert!(action_for(key, DIALOG).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_confirm_dialog_moves_through_its_buttons() {
+        for key in ["h", "k", "left", "up"] {
+            assert!(runs(key, CONFIRM, &PrevButton), "{key}");
+        }
+        for key in ["l", "j", "right", "down"] {
+            assert!(runs(key, CONFIRM, &NextButton), "{key}");
+        }
+        assert!(runs("enter", CONFIRM, &PressButton));
+        assert!(runs("space", CONFIRM, &PressButton));
+        assert!(runs("escape", CONFIRM, &Cancel));
+        for key in [":", "ctrl-s"] {
+            assert!(action_for(key, CONFIRM).is_none(), "{key}");
         }
     }
 

@@ -3,6 +3,7 @@ use gpui::{AnyView, App, Entity, FocusHandle, Focusable, SharedString};
 use super::views::board::BoardView;
 use super::views::task_list::TaskListView;
 use super::views::type_picker::TypePicker;
+use crate::components::confirm_dialog::deletion_description;
 use crate::mode::WorkspaceMode;
 use crate::project::file::Content;
 
@@ -58,6 +59,21 @@ impl EntryView {
                 tasks: view.read(cx).tasks().clone(),
             },
             EntryView::Board(view) => Content::Board(view.read(cx).board().clone()),
+        }
+    }
+
+    /// For before its entry is deleted, which what's in it goes with.
+    pub fn deletion_description(&self, cx: &App) -> String {
+        match self {
+            EntryView::None(_) => deletion_description(&[]),
+            EntryView::Tasks(view) => {
+                deletion_description(&[(view.read(cx).tasks().len(), "task")])
+            }
+            EntryView::Board(view) => {
+                let columns = &view.read(cx).board().columns;
+                let cards = columns.iter().map(|column| column.cards.len()).sum();
+                deletion_description(&[(columns.len(), "column"), (cards, "card")])
+            }
         }
     }
 

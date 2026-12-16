@@ -31,6 +31,13 @@ pub struct SidebarItem {
     pub editor: Option<AnyElement>,
 }
 
+/// The item Switch mode's keys act on.
+pub struct SidebarCursor {
+    pub index: usize,
+    /// While a dialog has the keys.
+    pub muted: bool,
+}
+
 /// The sidebar's width; `compact`, just wide enough for the icons.
 pub fn sidebar_width(compact: bool) -> Pixels {
     if compact {
@@ -54,20 +61,22 @@ fn compact_button_size() -> Pixels {
     ICON_BOX + PADDING * 2. + BORDER_WIDTH * 2.
 }
 
-/// `selected` is the open item. `cursor` is the item Switch mode's keys
-/// act on, while it has them. `compact` shows only the items' icons.
+/// `selected` is the open item. `cursor` is there in Switch mode. `compact`
+/// shows only the items' icons.
 /// `new_item` is an item being added: where it goes among `items`, and the
 /// editor for its title. `on_select` gets the index of a clicked item, and
 /// `on_edit` of a double-clicked one.
 pub fn sidebar(
     items: Vec<SidebarItem>,
     selected: usize,
-    cursor: Option<usize>,
+    cursor: Option<SidebarCursor>,
     compact: bool,
     new_item: Option<(usize, AnyElement)>,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_edit: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let has_keys = cursor.as_ref().is_some_and(|cursor| !cursor.muted);
+    let cursor = cursor.map(|cursor| cursor.index);
     let on_select = Rc::new(on_select);
     let on_edit = Rc::new(on_edit);
     let mut buttons: Vec<NavButton> = items
@@ -77,8 +86,8 @@ pub fn sidebar(
             nav_button(item.id, Some(item.icon), item.color, item.label)
                 .selected(i == selected)
                 .cursor(cursor == Some(i))
-                .focused(cursor.is_some())
-                .accent(SWITCH_MODE)
+                .focused(has_keys)
+                .accent(if has_keys { SWITCH_MODE } else { surface::BORDER_MUTED })
                 .muted(true)
                 .compact(compact)
                 .editor(item.editor)

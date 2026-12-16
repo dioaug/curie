@@ -2,7 +2,7 @@
 //! down a task list, and through the sidebar in Switch mode; `i` edits a task,
 //! or a sidebar item's title; `o` adds a task, or a sidebar item; Tab moves
 //! through a view's tabs; `v` selects tasks, or a board's cards or columns,
-//! and `d` deletes them.
+//! and `d` deletes them, or a sidebar item.
 
 use gpui::actions;
 

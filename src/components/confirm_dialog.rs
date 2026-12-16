@@ -19,6 +19,23 @@ actions!(
     ]
 );
 
+/// What to say before deleting something: what goes with it, by how many and
+/// its name for one, as in `(2, "card")`.
+pub fn deletion_description(with_it: &[(usize, &str)]) -> String {
+    let parts: Vec<String> = with_it
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, name)| match count {
+            1 => format!("1 {name}"),
+            _ => format!("{count} {name}s"),
+        })
+        .collect();
+    if parts.is_empty() {
+        return "This can't be undone.".to_owned();
+    }
+    format!("{} will be deleted too. This can't be undone.", parts.join(" and "))
+}
+
 type ConfirmHandler = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,5 +169,29 @@ impl Render for ConfirmDialog {
             .centered()
             .width(px(440.))
             .on_dismiss(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deletion_says_what_goes_too() {
+        let alone = "This can't be undone.";
+        assert_eq!(deletion_description(&[]), alone);
+        assert_eq!(deletion_description(&[(0, "task")]), alone);
+        assert_eq!(
+            deletion_description(&[(1, "task")]),
+            "1 task will be deleted too. This can't be undone."
+        );
+        assert_eq!(
+            deletion_description(&[(2, "column"), (0, "card")]),
+            "2 columns will be deleted too. This can't be undone."
+        );
+        assert_eq!(
+            deletion_description(&[(1, "column"), (3, "card")]),
+            "1 column and 3 cards will be deleted too. This can't be undone."
+        );
     }
 }

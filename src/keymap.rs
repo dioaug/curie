@@ -31,7 +31,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 fn bindings() -> Vec<KeyBinding> {
-    const SWITCH: &str = "Workspace && mode == switch";
+    // Still on under a dialog, which has the keys.
+    const SWITCH: &str = "Workspace && mode == switch && !Dialog";
     // While a text field has the keys, `:` and the like are typed into it.
     const TASK_LIST: &str = "TaskList && !TextInput";
     const PALETTE_FIELD: &str = "CommandPalette > TextInput";
@@ -132,6 +133,7 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-i", EditAtStart, Some(SWITCH)),
         KeyBinding::new("o", NewBelow, Some(SWITCH)),
         KeyBinding::new("shift-o", NewAbove, Some(SWITCH)),
+        KeyBinding::new("d", Delete, Some(SWITCH)),
         KeyBinding::new("enter", OpenEntry, Some(SWITCH)),
         KeyBinding::new("space", OpenEntry, Some(SWITCH)),
         KeyBinding::new("escape", Cancel, Some(SWITCH)),
@@ -422,6 +424,19 @@ mod tests {
     fn enter_opens_the_entry_in_switch_mode() {
         assert!(runs("enter", SWITCH, &OpenEntry));
         assert!(runs("enter", NORMAL, &ToggleDone));
+    }
+
+    #[test]
+    fn d_deletes_the_entry_in_switch_mode() {
+        assert!(runs("d", SWITCH, &Delete));
+        // Confirmed first, in a dialog, which has the keys.
+        let confirm = &["Workspace mode=switch", "Dialog", "ConfirmDialog"];
+        assert!(runs("j", confirm, &NextButton));
+        assert!(runs("enter", confirm, &PressButton));
+        assert!(runs("escape", confirm, &Cancel));
+        for key in ["d", "g", "i", "o", "ctrl-j", "ctrl-s", "ctrl-shift-j"] {
+            assert!(action_for(key, confirm).is_none(), "{key}");
+        }
     }
 
     #[test]

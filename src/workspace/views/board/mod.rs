@@ -18,6 +18,7 @@ use crate::actions::{
     NewBelow, NextTab, PrevTab, ToggleVisual,
 };
 use crate::components::box_select::{box_select_listeners, is_box_drawn, selection_box};
+use crate::components::confirm_dialog::deletion_description;
 use crate::components::dialogs;
 use crate::components::scroll_area::{
     EDGE_FADE, ScrollArea, edge_fades, rerender_on_scroll_change, reveal_item,
@@ -135,12 +136,10 @@ impl ConfirmDelete {
             _ => format!("Delete {} columns?", columns.len()),
         };
         let cards: usize = columns.iter().map(|column| column.cards.len()).sum();
-        let description = match cards {
-            0 => "This can't be undone.".to_owned(),
-            1 => "1 card will be deleted too. This can't be undone.".to_owned(),
-            _ => format!("{cards} cards will be deleted too. This can't be undone."),
-        };
-        Self { title, description }
+        Self {
+            title,
+            description: deletion_description(&[(cards, "card")]),
+        }
     }
 }
 

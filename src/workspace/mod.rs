@@ -13,7 +13,8 @@ use gpui::{
 };
 
 use crate::actions::{
-    Cancel, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove, NewBelow,
+    Cancel, Delete, Edit, EditAtStart, MoveDown, MoveToBottom, MoveToTop, MoveUp, NewAbove,
+    NewBelow,
 };
 use crate::assets::{PLACEHOLDER_ICON, entry_icon_path};
 use crate::components::confirm_dialog::ConfirmDialog;
@@ -21,7 +22,7 @@ use crate::components::dialogs::{self, Closed, Dialogs};
 use crate::components::notice::{Notice, Notices};
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::{app_body, app_wrapper, view_area};
-use crate::layout::sidebar::{SidebarItem, sidebar};
+use crate::layout::sidebar::{SidebarCursor, SidebarItem, sidebar};
 use crate::layout::title_bar::{self, title_bar};
 use crate::layout::window_frame::window_frame;
 use crate::mode::WorkspaceMode;
@@ -142,17 +143,21 @@ impl Workspace {
                     }
                 }
             }),
+            // Under a dialog, Switch mode goes on once it's closed.
             cx.on_blur(&focus_handle, window, |this, window, cx| {
-                if window.is_window_active() && this.mode == Some(WorkspaceMode::Switch) {
+                if window.is_window_active()
+                    && this.mode == Some(WorkspaceMode::Switch)
+                    && !dialogs::is_open(cx)
+                {
                     this.mode_ended(cx);
                 }
             }),
             // A click outside the view and its inputs (e.g. on the sidebar)
-            // lands here: outside Switch mode, the keys belong to the view, or
-            // to the dialog over it.
+            // lands here: the keys belong to the dialog on top, or without one,
+            // outside Switch mode, to the view.
             cx.on_focus(&focus_handle, window, |this, window, cx| {
-                if this.mode != Some(WorkspaceMode::Switch)
-                    && !this.dialogs.read(cx).focus_top(window)
+                if !this.dialogs.read(cx).focus_top(window)
+                    && this.mode != Some(WorkspaceMode::Switch)
                 {
                     window.focus(&this.open_view().focus_handle(cx));
                 }
@@ -309,14 +314,21 @@ impl Workspace {
     }
 
     /// Closing the command palette, by any route, ends its mode. With no
-    /// dialog left, the keys go back to the open view, unless a mode has them.
+    /// dialog left, the keys go back to Switch mode, if it was on under them,
+    /// or to the open view.
     fn dialog_closed(&mut self, dialog: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         if dialog == self.command_palette.entity_id() && self.mode == Some(WorkspaceMode::Command)
         {
             self.mode_ended(cx);
         }
-        if self.mode.is_none() && !dialogs::is_open(cx) {
-            window.focus(&self.open_view().focus_handle(cx));
+        if dialogs::is_open(cx) {
+            return;
+        }
+        match self.mode {
+            None => window.focus(&self.open_view().focus_handle(cx)),
+            Some(WorkspaceMode::Switch) => window.focus(&self.focus_handle),
+            // Their inputs have them.
+            Some(WorkspaceMode::Command | WorkspaceMode::Edit | WorkspaceMode::New) => {}
         }
     }
 
@@ -463,6 +475,46 @@ impl Workspace {
         self.next_id += 1;
         self.sidebar_selected = index;
         self.sidebar_cursor = index;
+    }
+
+    /// Asks before deleting the entry under the sidebar's cursor. Switch mode
+    /// stays on under the dialog, to go on after.
+    fn confirm_delete_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entry = &self.entries[self.sidebar_cursor];
+        let id = entry.id;
+        let title = format!("Delete \"{}\"?", entry.title);
+        let description = entry.view.deletion_description(cx);
+        // Weak: the workspace holds the dialog, which holds this.
+        let this = cx.weak_entity();
+        let delete = move |window: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.delete_entry(id, window, cx))
+                .ok();
+        };
+        let dialog = cx.new(|cx| ConfirmDialog::new(title, description, delete, cx).danger());
+        dialogs::open(dialog, window, cx);
+    }
+
+    /// Deleting the open one opens the one that takes its place. There's
+    /// always one: deleting the last leaves a new one, as a new project has.
+    fn delete_entry(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(i) = self.entries.iter().position(|entry| entry.id == id) else {
+            return;
+        };
+        self.entries.remove(i);
+        if self.entries.is_empty() {
+            self.editing = 0;
+            self.add_entry("Untitled".into(), window, cx);
+            self.tell_views(self.mode, cx);
+        } else {
+            let last = self.entries.len() - 1;
+            if i < self.sidebar_selected {
+                self.sidebar_selected -= 1;
+            }
+            self.sidebar_selected = self.sidebar_selected.min(last);
+            self.sidebar_cursor = i.min(last);
+        }
+        self.save_soon(cx);
+        cx.notify();
     }
 
     /// Replaces `picker`'s entry's view with an empty one of `view_type`.
@@ -615,16 +667,19 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &NewAbove, window, cx| this.new_entry(true, window, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &Delete, window, cx| this.confirm_delete_entry(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &OpenEntry, window, cx| {
                 this.select_sidebar_item(this.sidebar_cursor, window, cx)
             }))
             .on_action(cx.listener(|this, _: &MoveEntryDown, _, cx| this.move_entry(true, cx)))
             .on_action(cx.listener(|this, _: &MoveEntryUp, _, cx| this.move_entry(false, cx)))
-            // Any click leaves Switch mode.
+            // Any click leaves Switch mode, but for those under a dialog.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    if this.mode == Some(WorkspaceMode::Switch) {
+                    if this.mode == Some(WorkspaceMode::Switch) && !dialogs::is_open(cx) {
                         this.set_mode(None, window, cx);
                     }
                 }),
@@ -663,7 +718,10 @@ impl Workspace {
                 sidebar(
                     items,
                     self.sidebar_selected,
-                    (self.mode == Some(WorkspaceMode::Switch)).then_some(self.sidebar_cursor),
+                    (self.mode == Some(WorkspaceMode::Switch)).then(|| SidebarCursor {
+                        index: self.sidebar_cursor,
+                        muted: dialogs::is_open(cx),
+                    }),
                     self.sidebar_compact,
                     (self.mode == Some(WorkspaceMode::New))
                         .then(|| (self.editing, self.title_editor.clone().into_any_element())),

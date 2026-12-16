@@ -3,7 +3,10 @@ use gpui::{
     div, prelude::FluentBuilder, rgb, rgba, transparent_black,
 };
 
+use crate::assets::ELLIPSIS_ICON;
+use crate::components::button::{ButtonCommon, ButtonSize};
 use crate::components::checkbox::{checkbox, pending_checkbox};
+use crate::components::icon_button::IconButton;
 use crate::model::task::Task;
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, surface, text};
@@ -47,10 +50,24 @@ pub fn task_text(text: impl Into<SharedString>, done: bool) -> Div {
 pub fn new_task_item(input: impl IntoElement, line_height: Pixels) -> Div {
     task_item(
         pending_checkbox(line_height),
-        // 55% opacity.
         div()
+            // Not a block, as the body it's in: the input wouldn't wrap.
+            .flex()
+            .flex_col()
+            // 55% opacity.
             .text_color(rgba(text::PRIMARY << 8 | 0x8c))
             .child(input),
+    )
+    // Unseen, in the place of the menu's button in the other rows, so the
+    // text wraps where it will once it's added.
+    .child(
+        div()
+            .invisible()
+            .flex_none()
+            .h(line_height)
+            .flex()
+            .items_center()
+            .child(IconButton::new("new-task-menu", ELLIPSIS_ICON).size(ButtonSize::Small)),
     )
     // Keep focus in the input when clicking elsewhere on the row.
     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())

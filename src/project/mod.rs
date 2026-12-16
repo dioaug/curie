@@ -25,6 +25,15 @@ pub struct OpenError {
 }
 
 impl Opened {
+    /// A new project, nowhere on disk.
+    pub fn new() -> Self {
+        Self {
+            file: new_project(),
+            saver: None,
+            error: None,
+        }
+    }
+
     fn saved_at(path: PathBuf, file: ProjectFile) -> Self {
         let backup = backup_path(&path);
         Self {
@@ -65,9 +74,8 @@ fn start(last: Option<PathBuf>) -> Opened {
         }
     }
     Opened {
-        file: new_project(),
-        saver: None,
         error,
+        ..Opened::new()
     }
 }
 

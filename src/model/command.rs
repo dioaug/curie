@@ -25,6 +25,7 @@ pub struct Group {
 /// command, which can be renamed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Run {
+    NewProject,
     OpenProject,
     SaveProjectAs,
     CompactSidebar,
@@ -323,6 +324,13 @@ pub fn catalog() -> Catalog {
                 description: "The project file",
                 section: None,
                 commands: vec![
+                    Command {
+                        name: "new",
+                        description: "Start a new project",
+                        args: &[],
+                        section: None,
+                        run: Run::NewProject,
+                    },
                     Command {
                         name: "open",
                         description: "Open a project file",

@@ -123,6 +123,7 @@ impl Workspace {
                 |this, _, command: &RunCommand, window, cx| {
                     this.set_mode(None, window, cx);
                     match command.run {
+                        Run::NewProject => this.replace_or_ask(Opened::new(), window, cx),
                         Run::OpenProject => this.pick_project(window, cx),
                         Run::SaveProjectAs => this.pick_save_path(window, cx),
                         Run::CompactSidebar => {
@@ -343,6 +344,12 @@ impl Workspace {
     /// under them, or to the open view.
     fn dialog_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if dialogs::is_open(cx) {
+            return;
+        }
+        // Confirming may have put another project in this one's place, which
+        // has the keys already.
+        let shown = window.root::<Self>().flatten();
+        if shown.is_none_or(|shown| shown.entity_id() != cx.entity_id()) {
             return;
         }
         match self.mode {

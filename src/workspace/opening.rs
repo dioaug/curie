@@ -1,4 +1,4 @@
-//! Opening another project, in this window.
+//! Opening another project, or a new one, in this window.
 
 use std::path::PathBuf;
 
@@ -28,8 +28,6 @@ impl Workspace {
         .detach();
     }
 
-    /// This one is saved first; if it can't be, or has no file yet, it asks
-    /// before losing what's changed.
     fn open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(saver) = &self.saver
             && same_file(saver.path(), &path)
@@ -43,6 +41,17 @@ impl Workspace {
                 return;
             }
         };
+        self.replace_or_ask(opened, window, cx);
+    }
+
+    /// Shows `opened` in place of this project. This one is saved first; if it
+    /// can't be, or has no file yet, it asks before losing what's changed.
+    pub(super) fn replace_or_ask(
+        &mut self,
+        opened: Opened,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.save_before_closing(cx);
         if !self.has_changes(cx) {
             self.replace_with(opened, window, cx);

@@ -3,7 +3,6 @@ pub mod command_palette;
 mod entry;
 mod opening;
 mod saving;
-mod test_dialog;
 pub mod views;
 
 use std::sync::Arc;
@@ -35,7 +34,6 @@ use crate::project::store::{Saver, to_bytes};
 use command_palette::{CommandPalette, Dismiss, RunCommand};
 use entry::{Entry, EntryView};
 pub use opening::window_title;
-use test_dialog::TestDialog;
 use views::board::card_dialog::CardDialog;
 use views::board::{BoardView, ShowCard};
 use views::task_list::TaskListView;
@@ -119,30 +117,6 @@ impl Workspace {
                             let compact =
                                 command.value("enabled").is_some_and(|value| value == "true");
                             this.set_sidebar_compact(compact, cx);
-                        }
-                        Run::TestDialog => {
-                            let (title, content) =
-                                (command.value("title"), command.value("content"));
-                            let view = cx.new(|cx| TestDialog::new(title, content, cx));
-                            this.open_dialog(view, window, cx);
-                        }
-                        Run::TestNotice => {
-                            let error = command.value("kind").is_some_and(|kind| kind == "error");
-                            let notice = match (command.value("title"), error) {
-                                (Some(title), false) => Notice::info(title),
-                                (Some(title), true) => Notice::error(title),
-                                (None, false) => {
-                                    Notice::info("Test notice: it closes on its own.")
-                                }
-                                (None, true) => {
-                                    Notice::error("Test error: it stays until it's closed.")
-                                }
-                            };
-                            let notice = match command.value("detail") {
-                                Some(detail) => notice.detail(detail),
-                                None => notice,
-                            };
-                            this.show_notice(notice, cx);
                         }
                     }
                 },

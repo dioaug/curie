@@ -27,8 +27,6 @@ pub struct Group {
 pub enum Run {
     OpenProject,
     CompactSidebar,
-    TestDialog,
-    TestNotice,
 }
 
 pub struct Arg {
@@ -39,6 +37,7 @@ pub struct Arg {
 }
 
 pub enum ArgKind {
+    #[allow(dead_code, reason = "no command takes text yet")]
     Text,
     #[allow(dead_code, reason = "no command takes a number yet")]
     Number,
@@ -316,54 +315,7 @@ pub fn parse_args(command: &Command, rest: &str) -> Vec<(usize, String)> {
 
 pub fn catalog() -> Catalog {
     Catalog::new(Group::root(
-        vec![
-            Command {
-                name: "dialog",
-                description: "Open a dialog, to try it out",
-                args: &[
-                    Arg {
-                        name: "title",
-                        description: "What it's headed with",
-                        kind: ArgKind::Text,
-                        optional: true,
-                    },
-                    Arg {
-                        name: "content",
-                        description: "What it says below the title",
-                        kind: ArgKind::Text,
-                        optional: true,
-                    },
-                ],
-                section: Some("Test"),
-                run: Run::TestDialog,
-            },
-            Command {
-                name: "notice",
-                description: "Show a notice, to try it out",
-                args: &[
-                    Arg {
-                        name: "title",
-                        description: "What it's headed with",
-                        kind: ArgKind::Text,
-                        optional: true,
-                    },
-                    Arg {
-                        name: "kind",
-                        description: "An error stays until it's closed",
-                        kind: ArgKind::Choice(&["info", "error"]),
-                        optional: true,
-                    },
-                    Arg {
-                        name: "detail",
-                        description: "What it says under the title",
-                        kind: ArgKind::Text,
-                        optional: true,
-                    },
-                ],
-                section: Some("Test"),
-                run: Run::TestNotice,
-            },
-        ],
+        Vec::new(),
         vec![
             Group {
                 name: "project",

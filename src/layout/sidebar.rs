@@ -79,6 +79,7 @@ pub fn sidebar(
                 .cursor(cursor == Some(i))
                 .focused(cursor.is_some())
                 .accent(SWITCH_MODE)
+                .muted(true)
                 .compact(compact)
                 .editor(item.editor)
                 .on_click({
@@ -118,9 +119,9 @@ pub fn sidebar(
 
 /// A button with a label and, at its left, a box for an icon (an svg's asset
 /// path; the box is empty without one). It fills its parent's width. Its text
-/// is Muted, white while hovered, selected or under the cursor. The icon and
-/// its box are tinted with `color`; without one, its accent while selected
-/// and its list has the keys, or else the label's color.
+/// is white; if it's `muted`, only while hovered, selected or under the
+/// cursor. The icon and its box are tinted with `color`; without one, its
+/// accent while selected and its list has the keys, or else the label's color.
 pub fn nav_button(
     id: impl Into<ElementId>,
     icon: Option<SharedString>,
@@ -136,6 +137,7 @@ pub fn nav_button(
         cursor: false,
         focused: false,
         accent: ACCENT,
+        muted: false,
         compact: false,
         editor: None,
         pending: false,
@@ -155,6 +157,7 @@ pub struct NavButton {
     cursor: bool,
     focused: bool,
     accent: u32,
+    muted: bool,
     compact: bool,
     editor: Option<AnyElement>,
     pending: bool,
@@ -185,6 +188,13 @@ impl NavButton {
     /// keys; `ACCENT` by default.
     fn accent(mut self, accent: u32) -> Self {
         self.accent = accent;
+        self
+    }
+
+    /// Its text, and its icon if it has no color, are Muted rather than white
+    /// until it's hovered, selected or under the cursor.
+    fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
         self
     }
 
@@ -223,7 +233,7 @@ impl RenderOnce for NavButton {
         // it's laid out, before the pointer is checked. So the hover is kept
         // here, and the label colored by it on the next render.
         let hovered = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
-        let text_color = if self.selected || self.cursor || *hovered.read(cx) {
+        let text_color = if !self.muted || self.selected || self.cursor || *hovered.read(cx) {
             text::STRONG
         } else {
             text::MUTED

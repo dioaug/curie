@@ -59,7 +59,7 @@ fn constrain<E: Styled>(content: E, max_width: Option<Pixels>) -> E {
     }
 }
 
-pub const CONTENT_MAX_WIDTH: Pixels = px(720.);
+pub const CONTENT_MAX_WIDTH: Pixels = px(560.);
 
 /// A row of the task list: the list spans the band, its rows the column the
 /// header uses.

@@ -1,5 +1,5 @@
 //! What the app remembers between runs, rather than what the user made: which
-//! projects were opened.
+//! projects were opened, and how the interface is set up.
 
 use std::fs;
 use std::io;
@@ -10,12 +10,23 @@ use serde::{Deserialize, Serialize};
 /// As many as a list of them would show.
 const RECENT_LIMIT: usize = 10;
 
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppState {
     pub last_opened: Option<PathBuf>,
     /// The latest first; the last opened among them.
     pub recent: Vec<PathBuf>,
+    pub compact_sidebar: bool,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            last_opened: None,
+            recent: Vec::new(),
+            compact_sidebar: true,
+        }
+    }
 }
 
 impl AppState {
@@ -46,7 +57,7 @@ pub fn state_path() -> Option<PathBuf> {
     Some(dirs::data_local_dir()?.join("curie").join("state.json"))
 }
 
-/// Missing or broken, it's empty: it holds nothing the user made.
+/// Missing or broken, it's the default: it holds nothing the user made.
 pub fn load(path: &Path) -> AppState {
     fs::read(path)
         .ok()
@@ -63,14 +74,30 @@ pub fn save(path: &Path, state: &AppState) -> io::Result<()> {
     fs::write(path, bytes)
 }
 
-/// Records `project` as the one opened last. Failing only loses the list,
-/// which isn't worth stopping the user for.
+/// Records `project` as the one opened last.
 pub fn remember_opened(project: &Path) {
+    update(|state| state.opened(project));
+}
+
+pub fn compact_sidebar() -> bool {
+    state_path()
+        .map(|path| load(&path))
+        .unwrap_or_default()
+        .compact_sidebar
+}
+
+pub fn remember_compact_sidebar(compact: bool) {
+    update(|state| state.compact_sidebar = compact);
+}
+
+/// Failing only loses what `change` did, which isn't worth stopping the user
+/// for.
+fn update(change: impl FnOnce(&mut AppState)) {
     let Some(path) = state_path() else {
         return;
     };
     let mut state = load(&path);
-    state.opened(project);
+    change(&mut state);
     if let Err(error) = save(&path, &state) {
         eprintln!("Couldn't save {}: {error}", path.display());
     }
@@ -128,11 +155,22 @@ mod tests {
     }
 
     #[test]
+    fn a_state_from_before_the_sidebar_setting_is_compact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        fs::write(&path, br#"{ "recent": ["/a.curie"] }"#).unwrap();
+        let state = load(&path);
+        assert_eq!(state.recent, [Path::new("/a.curie")]);
+        assert!(state.compact_sidebar);
+    }
+
+    #[test]
     fn the_state_goes_round() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("curie").join("state.json");
         let mut state = AppState::default();
         state.opened(Path::new("/a.curie"));
+        state.compact_sidebar = false;
         save(&path, &state).unwrap();
         assert_eq!(load(&path), state);
     }

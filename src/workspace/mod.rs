@@ -30,6 +30,7 @@ use crate::model::command::{Run, catalog};
 use crate::model::task::Tasks;
 use crate::project::Opened;
 use crate::project::file::{Content, ProjectInfo, SavedEntry};
+use crate::project::state;
 use crate::project::store::{Saver, to_bytes};
 use command_palette::{CommandPalette, Dismiss, RunCommand};
 use entry::{Entry, EntryView};
@@ -114,6 +115,11 @@ impl Workspace {
                     this.set_mode(None, window, cx);
                     match command.run {
                         Run::OpenProject => this.pick_project(window, cx),
+                        Run::CompactSidebar => {
+                            let compact =
+                                command.value("enabled").is_some_and(|value| value == "true");
+                            this.set_sidebar_compact(compact, cx);
+                        }
                         Run::TestDialog => {
                             let (title, content) =
                                 (command.value("title"), command.value("content"));
@@ -202,7 +208,7 @@ impl Workspace {
             mode: None,
             sidebar_selected: 0,
             sidebar_cursor: 0,
-            sidebar_compact: true,
+            sidebar_compact: state::compact_sidebar(),
             entries: Vec::new(),
             dialog: None,
             notices: cx.new(|_| Notices::new()),
@@ -532,6 +538,13 @@ impl Workspace {
         } else {
             self.set_mode(None, window, cx);
         }
+    }
+
+    /// Kept for the next run, and for the next project opened.
+    fn set_sidebar_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        self.sidebar_compact = compact;
+        state::remember_compact_sidebar(compact);
+        cx.notify();
     }
 
     fn move_sidebar_cursor(&mut self, to: usize, cx: &mut Context<Self>) {

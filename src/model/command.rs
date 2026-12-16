@@ -26,6 +26,7 @@ pub struct Group {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Run {
     OpenProject,
+    CompactSidebar,
     TestDialog,
     TestNotice,
 }
@@ -363,19 +364,39 @@ pub fn catalog() -> Catalog {
                 run: Run::TestNotice,
             },
         ],
-        vec![Group {
-            name: "project",
-            description: "The project file",
-            section: None,
-            commands: vec![Command {
-                name: "open",
-                description: "Open a project file, in place of this one",
-                args: &[],
+        vec![
+            Group {
+                name: "project",
+                description: "The project file",
                 section: None,
-                run: Run::OpenProject,
-            }],
-            groups: Vec::new(),
-        }],
+                commands: vec![Command {
+                    name: "open",
+                    description: "Open a project file, in place of this one",
+                    args: &[],
+                    section: None,
+                    run: Run::OpenProject,
+                }],
+                groups: Vec::new(),
+            },
+            Group {
+                name: "compactmode",
+                description: "Make parts of the interface smaller",
+                section: Some("Interface"),
+                commands: vec![Command {
+                    name: "sidebar",
+                    description: "Show only the icons in the sidebar",
+                    args: &[Arg {
+                        name: "enabled",
+                        description: "Whether the titles are hidden",
+                        kind: ArgKind::Choice(&["true", "false"]),
+                        optional: false,
+                    }],
+                    section: None,
+                    run: Run::CompactSidebar,
+                }],
+                groups: Vec::new(),
+            },
+        ],
     ))
 }
 

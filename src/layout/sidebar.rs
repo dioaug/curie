@@ -1,14 +1,18 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
-    Styled, Window, deferred, div, prelude::FluentBuilder, px, rgb, rgba, svg, transparent_black,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder, px, rgb,
+    rgba, svg, transparent_black,
 };
 
 use super::main_content::ROOT_PADDING;
 use super::title_bar::traffic_lights_center;
 use crate::components::checkbox::pending_square;
+use crate::components::scroll_area::{
+    EDGE_FADE, ScrollArea, ScrollbarVisibility, opacity_under_fades,
+};
 use crate::components::tooltip::{Tooltip, TooltipDirection};
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{ACCENT, NEW_MODE, SWITCH_MODE, selection, surface, text};
@@ -17,6 +21,8 @@ const SIDEBAR_WIDTH: Pixels = px(320.);
 
 const ICON_BOX: Pixels = px(28.);
 const ICON_SIZE: Pixels = px(16.);
+/// Between the items.
+pub const ITEM_GAP: Pixels = px(4.);
 /// Around the icon box.
 const PADDING: Pixels = px(8.);
 
@@ -65,16 +71,19 @@ fn compact_button_size() -> Pixels {
 /// shows only the items' icons.
 /// `new_item` is an item being added: where it goes among `items`, and the
 /// editor for its title. `on_select` gets the index of a clicked item, and
-/// `on_edit` of a double-clicked one.
+/// `on_edit` of a double-clicked one. The items, with the new one among them,
+/// are `scroll`'s.
+#[allow(clippy::too_many_arguments, reason = "each is its own thing")]
 pub fn sidebar(
     items: Vec<SidebarItem>,
     selected: usize,
     cursor: Option<SidebarCursor>,
     compact: bool,
     new_item: Option<(usize, AnyElement)>,
+    scroll: &ScrollHandle,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_edit: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> Div {
+) -> ScrollArea {
     let has_keys = cursor.as_ref().is_some_and(|cursor| !cursor.muted);
     let cursor = cursor.map(|cursor| cursor.index);
     let on_select = Rc::new(on_select);
@@ -111,7 +120,18 @@ pub fn sidebar(
             .pending(true);
         buttons.insert(index.min(buttons.len()), button);
     }
-    div()
+    let buttons = buttons.into_iter().enumerate().map(|(i, button)| {
+        button.tooltip_opacity(opacity_under_fades(scroll, i, EDGE_FADE))
+    });
+    ScrollArea::new("sidebar")
+        .track_scroll(scroll)
+        .scrollbar_visibility(if compact {
+            // It would be against the buttons.
+            ScrollbarVisibility::Hidden
+        } else {
+            ScrollbarVisibility::Scrolling
+        })
+        .fade_edges(rgb(surface::SIDEBAR), EDGE_FADE)
         .flex_none()
         .w(sidebar_width(compact))
         .h_full()
@@ -119,7 +139,7 @@ pub fn sidebar(
         .when(compact, |d| d.px(compact_padding()))
         .flex()
         .flex_col()
-        .gap_1()
+        .gap(ITEM_GAP)
         .bg(rgb(surface::SIDEBAR))
         .text_sm()
         .text_color(rgb(text::SECONDARY))
@@ -148,6 +168,7 @@ pub fn nav_button(
         accent: ACCENT,
         muted: false,
         compact: false,
+        tooltip_opacity: 1.,
         editor: None,
         pending: false,
         on_click: None,
@@ -168,6 +189,7 @@ pub struct NavButton {
     accent: u32,
     muted: bool,
     compact: bool,
+    tooltip_opacity: f32,
     editor: Option<AnyElement>,
     pending: bool,
     on_click: Option<ClickHandler>,
@@ -210,6 +232,12 @@ impl NavButton {
     /// Only the icon, without the label.
     fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
+        self
+    }
+
+    /// Of the label's tooltip, when it's compact.
+    fn tooltip_opacity(mut self, opacity: f32) -> Self {
+        self.tooltip_opacity = opacity;
         self
     }
 
@@ -349,6 +377,7 @@ impl RenderOnce for NavButton {
             // The compact button's place stays, empty, under it.
             div()
                 .relative()
+                .flex_none()
                 .h(compact_button_size())
                 .child(deferred(
                     button
@@ -365,6 +394,7 @@ impl RenderOnce for NavButton {
             let tooltip = Tooltip::new(tooltip_id, label)
                 .direction(TooltipDirection::Right)
                 .arrow(false)
+                .opacity(self.tooltip_opacity)
                 .open(self.focused);
             let tooltip = if self.cursor {
                 tooltip.color(self.accent)

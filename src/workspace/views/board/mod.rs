@@ -6,11 +6,11 @@ use std::ops::Range;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext, Axis, Bounds, ClickEvent, Context, Div, ElementId, Entity,
+    AnyElement, App, AppContext, Axis, ClickEvent, Context, Div, ElementId, Entity,
     EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement,
     KeyContext, MouseButton, MouseDownEvent, ParentElement, Pixels, Render, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Window, actions,
-    div, point, prelude::FluentBuilder, px, rgb, rgba, transparent_black,
+    div, prelude::FluentBuilder, px, rgb, rgba, transparent_black,
 };
 
 use crate::actions::{
@@ -21,7 +21,7 @@ use crate::components::box_select::{box_select_listeners, is_box_drawn, selectio
 use crate::components::confirm_dialog::deletion_description;
 use crate::components::dialogs;
 use crate::components::scroll_area::{
-    EDGE_FADE, ScrollArea, edge_fades, rerender_on_scroll_change, reveal_item,
+    EDGE_FADE, ScrollArea, edge_fades, new_item_bounds, rerender_on_scroll_change, reveal,
 };
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::main_content::{
@@ -944,33 +944,6 @@ impl BoardView {
             .child(div().px_4().pb_4().child(empty_slot(rgb(surface::BORDER).into())))
             .into_any_element()
     }
-}
-
-/// Scrolls item `index` clear of `scroll`'s ends: see `reveal_item`. Without
-/// its `bounds`, which it has once laid out, just into view.
-fn reveal(scroll: &ScrollHandle, index: usize, bounds: Option<Bounds<Pixels>>, axis: Axis) {
-    match bounds {
-        Some(bounds) => reveal_item(scroll, bounds, axis),
-        None => scroll.scroll_to_item(index),
-    }
-}
-
-/// Where an item about to be added at `at` will be: where the one at `at`
-/// is, or `gap` past the last, the size of either.
-fn new_item_bounds(
-    scroll: &ScrollHandle,
-    at: usize,
-    gap: Pixels,
-    axis: Axis,
-) -> Option<Bounds<Pixels>> {
-    scroll.bounds_for_item(at).or_else(|| {
-        let last = scroll.bounds_for_item(at.checked_sub(1)?)?;
-        let origin = match axis {
-            Axis::Vertical => point(last.left(), last.bottom() + gap),
-            Axis::Horizontal => point(last.right() + gap, last.top()),
-        };
-        Some(Bounds::new(origin, last.size))
-    })
 }
 
 /// A column's box, around its header and cards. Its caller colors the

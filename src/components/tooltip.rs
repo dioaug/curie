@@ -101,6 +101,7 @@ pub struct Tooltip {
     direction: TooltipDirection,
     open: bool,
     show_arrow: bool,
+    opacity: f32,
     theme: Theme,
     container: Option<TooltipContainer>,
     /// The trigger: hovering these shows the tooltip.
@@ -115,6 +116,7 @@ impl Tooltip {
             direction: TooltipDirection::default(),
             open: false,
             show_arrow: true,
+            opacity: 1.,
             theme: Theme::DEFAULT,
             container: None,
             children: Vec::new(),
@@ -134,6 +136,13 @@ impl Tooltip {
 
     pub fn arrow(mut self, show: bool) -> Self {
         self.show_arrow = show;
+        self
+    }
+
+    /// Of the tooltip, not its trigger: e.g. to fade it with a trigger at the
+    /// end of a list.
+    pub fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
         self
     }
 
@@ -163,6 +172,7 @@ impl RenderOnce for Tooltip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let hovered = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
         let shown = self.open || *hovered.read(cx);
+        let trigger_in_view = Rc::new(Cell::new(true));
 
         div()
             .id(self.id)
@@ -176,9 +186,10 @@ impl RenderOnce for Tooltip {
             })
             .children(self.children)
             .when(shown, |d| {
+                d.child(track_in_view(trigger_in_view.clone()))
                 // Drawn last, above everything else.
-                d.child(deferred(
-                    placement(self.direction, self.show_arrow).child(
+                .child(deferred(
+                    placement(self.direction, self.show_arrow).opacity(self.opacity).child(
                         div()
                             // Otherwise it would shrink to the strip, which
                             // is only as long as the trigger.
@@ -191,15 +202,32 @@ impl RenderOnce for Tooltip {
                                 direction: self.direction,
                                 container: self.container,
                                 show_arrow: self.show_arrow,
+                                trigger_in_view: trigger_in_view.clone(),
                             })
                             // After the bubble, so it's drawn over its border.
                             .when(self.show_arrow, |d| {
-                                d.child(arrow(self.direction, self.theme))
+                                d.child(arrow(self.direction, self.theme, trigger_in_view))
                             }),
                     ),
                 ))
             })
     }
+}
+
+/// Fills the trigger, and records whether its middle is in view, not scrolled
+/// out of it: the tooltip isn't clipped as the trigger is, so it would float
+/// on its own. Set before the tooltip, which is deferred, paints.
+fn track_in_view(in_view: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            in_view.set(window.content_mask().bounds.contains(&bounds.center()))
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// Only as long as the trigger's side: a longer tooltip overflows both ends
@@ -264,6 +292,8 @@ struct KeptInside {
     direction: TooltipDirection,
     container: Option<TooltipContainer>,
     show_arrow: bool,
+    /// See `track_in_view`.
+    trigger_in_view: Rc<Cell<bool>>,
 }
 
 impl IntoElement for KeptInside {
@@ -351,7 +381,9 @@ impl Element for KeptInside {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.child.paint(window, cx);
+        if self.trigger_in_view.get() {
+            self.child.paint(window, cx);
+        }
     }
 }
 
@@ -369,7 +401,11 @@ fn shift_into(start: Pixels, length: Pixels, min: Pixels, max: Pixels) -> Pixels
 }
 
 /// Reaches into the bubble's border, to cover it where they join.
-fn arrow(direction: TooltipDirection, theme: Theme) -> impl IntoElement {
+fn arrow(
+    direction: TooltipDirection,
+    theme: Theme,
+    trigger_in_view: Rc<Cell<bool>>,
+) -> impl IntoElement {
     let (across, along) = (px(ARROW_BASE), px(ARROW_DEPTH) + BORDER_WIDTH);
     let outside = px(-ARROW_DEPTH);
     let centered = |d: Div| match direction {
@@ -394,7 +430,11 @@ fn arrow(direction: TooltipDirection, theme: Theme) -> impl IntoElement {
     div().absolute().map(centered).map(side).child(
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| paint_arrow(direction, theme, bounds, window),
+            move |bounds, _, window, _| {
+                if trigger_in_view.get() {
+                    paint_arrow(direction, theme, bounds, window)
+                }
+            },
         )
         .size_full(),
     )

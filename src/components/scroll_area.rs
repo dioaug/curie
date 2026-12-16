@@ -56,6 +56,8 @@ pub enum ScrollbarVisibility {
     /// already at its end. The pointer over the area doesn't show it, but over
     /// the shown scrollbar keeps it shown.
     Scrolling,
+    /// Never, e.g. where there's no room for it. It still scrolls.
+    Hidden,
 }
 
 #[derive(IntoElement)]
@@ -243,12 +245,16 @@ impl RenderOnce for ScrollArea {
         let handle = self.handle.unwrap_or_else(|| state.read(cx).handle.clone());
         // Nothing to scroll to: scrolled through the pixel of rounding, by
         // the wheel or to reveal a child, the content's edge would be cut.
-        if !overflows(&handle) && handle.offset().y != px(0.) {
+        // But with a child added since that layout, there may be: it may
+        // have been scrolled to.
+        let same_children = handle.children_count() == self.children.len();
+        if !overflows(&handle) && same_children && handle.offset().y != px(0.) {
             handle.set_offset(point(handle.offset().x, px(0.)));
         }
 
         let visibility = self.visibility;
         let hover = visibility == ScrollbarVisibility::Hover;
+        let hidden = visibility == ScrollbarVisibility::Hidden;
         let drag_active = cx.has_active_drag();
         state.update(cx, |state, _| {
             // The drag has ended, wherever it was released.
@@ -263,8 +269,8 @@ impl RenderOnce for ScrollArea {
                     state.show();
                 }
             }
-            // Without overflow there's no track to hear the pointer leave.
-            if Thumb::new(&handle).is_none() {
+            // Without a track, nothing hears the pointer leave it.
+            if hidden || Thumb::new(&handle).is_none() {
                 state.track_hovered = false;
             }
             if self.revealed_at != state.revealed_at {
@@ -283,10 +289,10 @@ impl RenderOnce for ScrollArea {
         let held = dragging || state_now.track_hovered;
         // Hidden, it takes no presses either; the pointer over the area
         // shows it in Hover mode, so there it's always there.
-        let shown = hover || held || state_now.showing();
+        let shown = !hidden && (hover || held || state_now.showing());
         // While it's fading, keep rendering, so it's gone (and takes no
         // presses) once it has faded.
-        let fading = !hover && !held && state_now.showing();
+        let fading = shown && !hover && !held;
         let area = state.entity_id();
 
         let fades = self
@@ -466,16 +472,7 @@ fn overflows(handle: &ScrollHandle) -> bool {
 /// doesn't pop in. Placed absolutely, over the box: their parent is the box's, relative,
 /// and the same size.
 pub fn edge_fades(handle: &ScrollHandle, color: Hsla, axis: Axis, length: Pixels) -> Vec<Div> {
-    let (offset, max) = match axis {
-        Axis::Vertical => (handle.offset().y, handle.max_offset().height),
-        Axis::Horizontal => (handle.offset().x, handle.max_offset().width),
-    };
-    // A wheel scroll moves the offset past the ends until the next layout
-    // clamps it, so clamp here too: else a fade flashes for a frame, even in
-    // a box that doesn't scroll.
-    let scrolled = (-offset).clamp(px(0.), max);
-    let left = max - scrolled;
-    let strength = |distance: Pixels| (distance / length).clamp(0., 1.);
+    let (start_strength, end_strength) = fade_strengths(handle, axis, length);
     // Angles are clockwise from the top: each towards its edge.
     let (start_angle, end_angle) = match axis {
         Axis::Vertical => (0., 180.),
@@ -492,21 +489,51 @@ pub fn edge_fades(handle: &ScrollHandle, color: Hsla, axis: Axis, length: Pixels
             Axis::Horizontal => fade.top_0().bottom_0().w(length),
         }
     };
-    let start = (strength(scrolled) > 0.).then(|| {
-        let fade = fade(start_angle, strength(scrolled));
+    let start = (start_strength > 0.).then(|| {
+        let fade = fade(start_angle, start_strength);
         match axis {
             Axis::Vertical => fade.top_0(),
             Axis::Horizontal => fade.left_0(),
         }
     });
-    let end = (strength(left) > 0.).then(|| {
-        let fade = fade(end_angle, strength(left));
+    let end = (end_strength > 0.).then(|| {
+        let fade = fade(end_angle, end_strength);
         match axis {
             Axis::Vertical => fade.bottom_0(),
             Axis::Horizontal => fade.right_0(),
         }
     });
     start.into_iter().chain(end).collect()
+}
+
+/// How strong `edge_fades` are at the box's very start and end, 0 to 1.
+fn fade_strengths(handle: &ScrollHandle, axis: Axis, length: Pixels) -> (f32, f32) {
+    let (offset, max) = match axis {
+        Axis::Vertical => (handle.offset().y, handle.max_offset().height),
+        Axis::Horizontal => (handle.offset().x, handle.max_offset().width),
+    };
+    // A wheel scroll moves the offset past the ends until the next layout
+    // clamps it, so clamp here too: else a fade flashes for a frame, even in
+    // a box that doesn't scroll.
+    let scrolled = (-offset).clamp(px(0.), max);
+    let strength = |distance: Pixels| (distance / length).clamp(0., 1.);
+    (strength(scrolled), strength(max - scrolled))
+}
+
+/// How much of item `index`'s middle shows through the fades at the top and
+/// bottom, `length` long, 0 to 1: the opacity for what goes with the item but
+/// is drawn over the fades, as its tooltip is.
+pub fn opacity_under_fades(handle: &ScrollHandle, index: usize, length: Pixels) -> f32 {
+    let Some(item) = handle.bounds_for_item(index) else {
+        return 1.;
+    };
+    let view = handle.bounds();
+    let middle = item.center().y + scroll_y(handle);
+    let (top, bottom) = fade_strengths(handle, Axis::Vertical, length);
+    let shows = |strength: f32, distance: Pixels| {
+        1. - strength * (1. - (distance / length).clamp(0., 1.))
+    };
+    shows(top, middle - view.top()) * shows(bottom, view.bottom() - middle)
 }
 
 /// Rendering uses the last frame's layout, so if a scrolling box's offset or
@@ -616,6 +643,33 @@ pub fn reveal_item(list: &ScrollHandle, item: Bounds<Pixels>, axis: Axis) {
         Axis::Vertical => point(offset.x, along),
         Axis::Horizontal => point(along, offset.y),
     });
+}
+
+/// Scrolls item `index` clear of `scroll`'s ends: see `reveal_item`. Without
+/// its `bounds`, which it has once laid out, just into view.
+pub fn reveal(scroll: &ScrollHandle, index: usize, bounds: Option<Bounds<Pixels>>, axis: Axis) {
+    match bounds {
+        Some(bounds) => reveal_item(scroll, bounds, axis),
+        None => scroll.scroll_to_item(index),
+    }
+}
+
+/// Where an item about to be added at `at` will be: where the one at `at`
+/// is, or `gap` past the last, the size of either.
+pub fn new_item_bounds(
+    scroll: &ScrollHandle,
+    at: usize,
+    gap: Pixels,
+    axis: Axis,
+) -> Option<Bounds<Pixels>> {
+    scroll.bounds_for_item(at).or_else(|| {
+        let last = scroll.bounds_for_item(at.checked_sub(1)?)?;
+        let origin = match axis {
+            Axis::Vertical => point(last.left(), last.bottom() + gap),
+            Axis::Horizontal => point(last.right() + gap, last.top()),
+        };
+        Some(Bounds::new(origin, last.size))
+    })
 }
 
 /// Where the list's row `from` lands once swapped with its neighbour `to`,

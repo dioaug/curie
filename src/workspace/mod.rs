@@ -7,10 +7,11 @@ mod saving_as;
 pub mod views;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
-    App, Context, Div, Entity, EntityId, FocusHandle, Focusable, KeyContext, ManagedView,
-    MouseButton, SharedString, Subscription, Task, Window, actions, prelude::*,
+    App, Axis, Context, Div, Entity, EntityId, FocusHandle, Focusable, KeyContext, ManagedView,
+    MouseButton, ScrollHandle, SharedString, Subscription, Task, Window, actions, prelude::*,
 };
 
 use crate::actions::{
@@ -21,9 +22,10 @@ use crate::assets::{PLACEHOLDER_ICON, entry_icon_path};
 use crate::components::confirm_dialog::ConfirmDialog;
 use crate::components::dialogs::{self, Closed, Dialogs};
 use crate::components::notice::{Notice, Notices};
-use crate::components::text_input::{Submit, TextInput};
+use crate::components::scroll_area::{new_item_bounds, reveal};
+use crate::components::text_input::{Edited, Submit, TextInput};
 use crate::layout::app_wrapper::{app_body, app_wrapper, view_area};
-use crate::layout::sidebar::{SidebarCursor, SidebarItem, sidebar};
+use crate::layout::sidebar::{ITEM_GAP, SidebarCursor, SidebarItem, sidebar};
 use crate::layout::title_bar::{self, title_bar};
 use crate::layout::window_frame::window_frame;
 use crate::mode::WorkspaceMode;
@@ -72,6 +74,9 @@ pub struct Workspace {
     sidebar_selected: usize,
     sidebar_cursor: usize,
     sidebar_compact: bool,
+    sidebar_scroll: ScrollHandle,
+    /// When the keys last moved through the sidebar, to show its scrollbar.
+    sidebar_moved_at: Option<Instant>,
     entries: Vec<Entry>,
     /// Over everything; the command palette is one of them.
     dialogs: Entity<Dialogs>,
@@ -125,6 +130,13 @@ impl Workspace {
             }),
             cx.subscribe_in(&title_editor, window, |this, _, _: &Submit, window, cx| {
                 this.finish_title(window, cx);
+            }),
+            // It may have been scrolled out of view.
+            cx.subscribe(&title_editor, |this, _, _: &Edited, cx| {
+                if this.typing_title() {
+                    this.reveal_sidebar_item(this.editing);
+                    cx.notify();
+                }
             }),
             // However the keys leave (Esc, Enter, a click elsewhere), the mode
             // that had them ends; but not when the window is deactivated,
@@ -185,6 +197,8 @@ impl Workspace {
             sidebar_selected: 0,
             sidebar_cursor: 0,
             sidebar_compact: state::compact_sidebar(),
+            sidebar_scroll: ScrollHandle::new(),
+            sidebar_moved_at: None,
             entries: Vec::new(),
             dialogs,
             notices: cx.new(|_| Notices::new()),
@@ -409,6 +423,7 @@ impl Workspace {
             }
         });
         self.set_mode(Some(WorkspaceMode::Edit), window, cx);
+        self.reveal_sidebar_item(i);
     }
 
     /// Starts adding an entry below the sidebar's cursor, or above it. It's
@@ -422,6 +437,7 @@ impl Workspace {
         };
         self.title_editor.update(cx, |editor, cx| editor.clear(cx));
         self.set_mode(Some(WorkspaceMode::New), window, cx);
+        self.reveal_sidebar_item(self.editing);
     }
 
     fn typing_title(&self) -> bool {
@@ -571,6 +587,7 @@ impl Workspace {
         } else {
             self.sidebar_cursor = self.sidebar_selected;
             self.set_mode(Some(WorkspaceMode::Switch), window, cx);
+            self.reveal_sidebar_item(self.sidebar_cursor);
         }
     }
 
@@ -595,7 +612,17 @@ impl Workspace {
 
     fn move_sidebar_cursor(&mut self, to: usize, cx: &mut Context<Self>) {
         self.sidebar_cursor = to.min(self.entries.len() - 1);
+        self.reveal_sidebar_item(self.sidebar_cursor);
+        self.sidebar_moved_at = Some(Instant::now());
         cx.notify();
+    }
+
+    /// Scrolls the sidebar to item `i` clear of its faded ends, as the task
+    /// list does. It may be a new one, not laid out yet.
+    fn reveal_sidebar_item(&self, i: usize) {
+        let scroll = &self.sidebar_scroll;
+        let bounds = new_item_bounds(scroll, i, ITEM_GAP, Axis::Vertical);
+        reveal(scroll, i, bounds, Axis::Vertical);
     }
 
     /// The cursor goes with the entry, and so does the selection if it was
@@ -620,6 +647,9 @@ impl Workspace {
             self.sidebar_selected = from;
         }
         self.sidebar_cursor = to;
+        // The items are all as tall, so it's where its neighbour was.
+        self.reveal_sidebar_item(to);
+        self.sidebar_moved_at = Some(Instant::now());
         self.save_soon(cx);
         cx.notify();
     }
@@ -727,6 +757,7 @@ impl Workspace {
                     self.sidebar_compact,
                     (self.mode == Some(WorkspaceMode::New))
                         .then(|| (self.editing, self.title_editor.clone().into_any_element())),
+                    &self.sidebar_scroll,
                     move |i, window, cx| {
                         on_select.update(cx, |this, cx| this.select_sidebar_item(i, window, cx))
                     },
@@ -734,6 +765,7 @@ impl Workspace {
                         on_edit.update(cx, |this, cx| this.edit_entry(i, true, window, cx))
                     },
                 )
+                .reveal_scrollbar(self.sidebar_moved_at)
             })
             .child(view_area(has_title_bar).child(self.open_view().to_any_view()))
             // Last, so they paint (and take clicks) above everything else.

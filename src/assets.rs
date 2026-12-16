@@ -8,6 +8,7 @@ pub const CLOSE_ICON: &str = "close.svg";
 pub const ELLIPSIS_ICON: &str = "ellipsis-vertical.svg";
 pub const PLACEHOLDER_ICON: &str = "placeholder.svg";
 pub const REPEAT_ICON: &str = "repeat.svg";
+pub const SPINNER_ICON: &str = "spinner.svg";
 
 pub const WINDOW_MINIMIZE_ICON: &str = "window-minimize.svg";
 pub const WINDOW_MAXIMIZE_ICON: &str = "window-maximize.svg";
@@ -48,6 +49,7 @@ impl AssetSource for Assets {
             ))),
             PLACEHOLDER_ICON => Some(Cow::Borrowed(include_bytes!("../assets/placeholder.svg"))),
             REPEAT_ICON => Some(Cow::Borrowed(include_bytes!("../assets/repeat.svg"))),
+            SPINNER_ICON => Some(Cow::Borrowed(include_bytes!("../assets/spinner.svg"))),
             WINDOW_MINIMIZE_ICON => Some(Cow::Borrowed(include_bytes!(
                 "../assets/window-minimize.svg"
             ))),
@@ -70,6 +72,7 @@ impl AssetSource for Assets {
             ELLIPSIS_ICON.into(),
             PLACEHOLDER_ICON.into(),
             REPEAT_ICON.into(),
+            SPINNER_ICON.into(),
             WINDOW_MINIMIZE_ICON.into(),
             WINDOW_MAXIMIZE_ICON.into(),
             WINDOW_RESTORE_ICON.into(),

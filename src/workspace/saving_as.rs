@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui::{App, AppContext, Context, Window};
 
 use super::opening::window_title;
+use super::saving::SaveState;
 use super::{Workspace, file_picker};
 use crate::components::confirm_dialog::ConfirmDialog;
 use crate::components::dialogs;
@@ -92,7 +93,7 @@ impl Workspace {
         self.show_notice(notice, cx);
         self.project = file.project;
         self.last_written = Some(bytes);
-        self.unsaved = false;
+        self.save_state = SaveState::Saved;
         self.saver = Some(Arc::new(saver));
         window.set_window_title(&window_title(&self.project));
         cx.notify();

@@ -9,12 +9,23 @@ use gpui::{App, Context};
 use super::Workspace;
 use crate::assets::{PLACEHOLDER_ICON, entry_icon_name};
 use crate::components::notice::Notice;
+use crate::layout::footer::SaveMark;
 use crate::mode::WorkspaceMode;
 use crate::project::file::{Content, ProjectFile, SavedEntry, now};
 use crate::project::store::to_bytes;
 
 /// A burst of edits saves once, this long after the last.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// How saving to the project's file goes; with no file, it's always `Saved`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SaveState {
+    Saved,
+    /// There are changes waiting to be written, or being written.
+    Saving,
+    /// There are changes that couldn't be written.
+    Failed,
+}
 
 impl Workspace {
     /// For any change, or none: a view notifies for its cursor too. What's
@@ -26,8 +37,8 @@ impl Workspace {
         }
         // Once there's something to save, there's no need to look again till
         // it's saved.
-        if !self.unsaved && self.has_changes(cx) {
-            self.set_unsaved(true, cx);
+        if self.save_state != SaveState::Saving && self.has_changes(cx) {
+            self.set_save_state(SaveState::Saving, cx);
         }
         self.pending_save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
@@ -35,7 +46,7 @@ impl Workspace {
                 let file = this.snapshot(cx);
                 let Some((save, bytes)) = this.next_save(file) else {
                     // Changed, and changed back.
-                    this.set_unsaved(false, cx);
+                    this.set_save_state(SaveState::Saved, cx);
                     return None;
                 };
                 Some((this.saver.clone()?, save, bytes))
@@ -56,9 +67,10 @@ impl Workspace {
         match written {
             Ok(bytes) => {
                 self.last_written = Some(bytes);
-                self.set_unsaved(false, cx);
+                self.set_save_state(SaveState::Saved, cx);
             }
             Err(error) => {
+                self.set_save_state(SaveState::Failed, cx);
                 let path = self
                     .saver
                     .as_ref()
@@ -78,10 +90,21 @@ impl Workspace {
         self.last_written.as_deref() != Some(&to_bytes(&self.snapshot(cx))[..])
     }
 
-    fn set_unsaved(&mut self, unsaved: bool, cx: &mut Context<Self>) {
-        if self.unsaved != unsaved {
-            self.unsaved = unsaved;
+    fn set_save_state(&mut self, state: SaveState, cx: &mut Context<Self>) {
+        if self.save_state != state {
+            self.save_state = state;
             cx.notify();
+        }
+    }
+
+    pub(super) fn save_mark(&self) -> Option<SaveMark> {
+        if self.saver.is_none() {
+            return Some(SaveMark::Unsaved);
+        }
+        match self.save_state {
+            SaveState::Saved => None,
+            SaveState::Saving => Some(SaveMark::Saving),
+            SaveState::Failed => Some(SaveMark::Unsaved),
         }
     }
 
@@ -115,15 +138,18 @@ impl Workspace {
         let mut file = self.snapshot(cx);
         self.add_typed_title(&mut file, cx);
         let Some((save, bytes)) = self.next_save(file) else {
-            self.unsaved = false;
+            self.save_state = SaveState::Saved;
             return;
         };
         match saver.write(save, &bytes) {
             Ok(()) => {
                 self.last_written = Some(bytes);
-                self.unsaved = false;
+                self.save_state = SaveState::Saved;
             }
-            Err(error) => eprintln!("Couldn't save {}: {error}", saver.path().display()),
+            Err(error) => {
+                self.save_state = SaveState::Failed;
+                eprintln!("Couldn't save {}: {error}", saver.path().display());
+            }
         }
     }
 

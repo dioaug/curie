@@ -43,6 +43,7 @@ pub use closing::{can_close, close_window};
 use command_palette::{CommandPalette, RunCommand};
 use entry::{Entry, EntryView};
 pub use opening::window_title;
+use saving::SaveState;
 use views::board::card_dialog::CardDialog;
 use views::board::{BoardView, ConfirmDelete, ShowCard};
 use views::task_list::TaskListView;
@@ -94,8 +95,7 @@ pub struct Workspace {
     saver: Option<Arc<Saver>>,
     /// What was last written, or opened, to tell whether there's anything new to save.
     last_written: Option<Vec<u8>>,
-    /// There are changes not on disk: waiting to be saved, or that couldn't be.
-    unsaved: bool,
+    save_state: SaveState,
     /// How many saves have been made: each save's number.
     saves: u64,
     /// The save waiting for changes to stop; dropping it cancels it.
@@ -218,7 +218,7 @@ impl Workspace {
             project: file.project,
             saver,
             last_written: None,
-            unsaved: false,
+            save_state: SaveState::Saved,
             saves: 0,
             pending_save: None,
             _subscriptions,
@@ -775,7 +775,7 @@ impl Workspace {
                     .child(
                         self.open_view()
                             .footer(cx)
-                            .unsaved(self.unsaved || self.saver.is_none())
+                            .save_mark(self.save_mark())
                             .when(self.mode == Some(WorkspaceMode::Command), |footer| {
                                 footer.command(self.command_palette.clone())
                             }),

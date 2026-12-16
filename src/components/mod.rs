@@ -9,6 +9,7 @@ pub mod icon_button;
 pub mod key_hint;
 pub mod notice;
 pub mod scroll_area;
+pub mod spinner;
 pub mod tabs;
 pub mod text_input;
 pub mod tooltip;

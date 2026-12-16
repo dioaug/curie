@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use super::mode_badge::mode_badge;
+use crate::components::spinner::spinner;
 use crate::mode::{Mode, WorkspaceMode};
 use crate::theme::colors::{UNSAVED, text};
 
@@ -17,15 +18,24 @@ const COMMAND_WIDTH: Pixels = px(480.);
 const COMMAND_MIN_WIDTH: Pixels = px(320.);
 
 /// Under a view: the mode at the left, or in Command mode the command input in
-/// its place, and the view's tabs at the right, after a mark that the project
-/// is unsaved.
+/// its place, and the view's tabs at the right, after a mark for how the
+/// project's saving goes.
 #[derive(IntoElement)]
 pub struct Footer {
     mode: Mode,
     workspace_mode: Option<WorkspaceMode>,
     command: Option<AnyElement>,
-    unsaved: bool,
+    save_mark: Option<SaveMark>,
     tabs: Option<AnyElement>,
+}
+
+/// For a project that isn't all on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveMark {
+    /// Soon to be, by itself.
+    Saving,
+    /// Not till the user does something.
+    Unsaved,
 }
 
 impl Footer {
@@ -34,7 +44,7 @@ impl Footer {
             mode,
             workspace_mode,
             command: None,
-            unsaved: false,
+            save_mark: None,
             tabs: None,
         }
     }
@@ -46,8 +56,8 @@ impl Footer {
         self
     }
 
-    pub fn unsaved(mut self, unsaved: bool) -> Self {
-        self.unsaved = unsaved;
+    pub fn save_mark(mut self, mark: Option<SaveMark>) -> Self {
+        self.save_mark = mark;
         self
     }
 
@@ -85,7 +95,12 @@ impl RenderOnce for Footer {
                         None => mode_badge(self.mode, self.workspace_mode).flex_none(),
                     }),
             )
-            .children(self.unsaved.then(unsaved_mark))
+            .children(self.save_mark.map(|mark| match mark {
+                SaveMark::Saving => {
+                    spinner("saving", px(14.), text::SECONDARY).into_any_element()
+                }
+                SaveMark::Unsaved => unsaved_mark().into_any_element(),
+            }))
             .children(self.tabs.map(|tabs| div().flex_none().child(tabs)))
     }
 }

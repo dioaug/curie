@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext, Context, Window};
 
-use super::Workspace;
 use super::opening::window_title;
+use super::{Workspace, file_picker};
 use crate::components::confirm_dialog::ConfirmDialog;
 use crate::components::dialogs;
 use crate::components::notice::Notice;
@@ -23,18 +23,10 @@ impl Workspace {
             .and_then(|path| path.parent().map(Path::to_owned))
             .unwrap_or_default();
         let name = format!("{}.curie", self.project.name);
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
-        cx.spawn_in(window, async move |this, cx| match picked.await {
-            Ok(Ok(Some(path))) => {
+        let picked = file_picker::pick_new_project(&directory, &name, window);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(path) = picked.await {
                 this.update_in(cx, |this, window, cx| this.save_as(path, window, cx))
-                    .ok();
-            }
-            // Cancelled.
-            Ok(Ok(None)) | Err(_) => {}
-            Ok(Err(error)) => {
-                let notice =
-                    Notice::error("Couldn't open the file picker").detail(error.to_string());
-                this.update(cx, |this, cx| this.show_notice(notice, cx))
                     .ok();
             }
         })

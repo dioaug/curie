@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use gpui::{Context, PathPromptOptions, Window};
+use gpui::{Context, Window};
 
-use super::Workspace;
+use super::{Workspace, file_picker};
 use crate::components::notice::Notice;
 use crate::project::file::ProjectInfo;
 use crate::project::{open_file, same_file};
@@ -16,26 +16,9 @@ pub fn window_title(project: &ProjectInfo) -> String {
 impl Workspace {
     /// The system's file picker, then the project picked.
     pub(super) fn pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Open".into()),
-        });
+        let picked = file_picker::pick_project(window);
         cx.spawn_in(window, async move |this, cx| {
-            let path = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                // Cancelled.
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(error)) => {
-                    let notice =
-                        Notice::error("Couldn't open the file picker").detail(error.to_string());
-                    this.update(cx, |this, cx| this.show_notice(notice, cx))
-                        .ok();
-                    None
-                }
-            };
-            if let Some(path) = path {
+            if let Some(path) = picked.await {
                 this.update_in(cx, |this, window, cx| this.open_project(path, window, cx))
                     .ok();
             }

@@ -1,6 +1,7 @@
 mod command_list;
 pub mod command_palette;
 mod entry;
+mod file_picker;
 mod opening;
 mod saving;
 mod saving_as;

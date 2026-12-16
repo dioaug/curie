@@ -76,7 +76,7 @@ impl RenderOnce for Footer {
             .px(PADDING)
             .flex()
             .items_center()
-            .gap_3()
+            .gap_5()
             // As wide as it can be, rather than an auto margin on the tabs:
             // with a gap too, that's laid out short of the end.
             .child(

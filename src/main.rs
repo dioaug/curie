@@ -16,7 +16,7 @@ use components::text_input;
 use gpui::{
     App, Application, Bounds, Pixels, Size, WindowBounds, WindowOptions, prelude::*, px, size,
 };
-use workspace::{Workspace, window_title};
+use workspace::{Workspace, can_close, window_title};
 
 const APP_TITLE: &str = "Curie";
 const WINDOW_SIZE: Size<Pixels> = size(px(1280.), px(720.));
@@ -49,7 +49,10 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..layout::title_bar::window_options(title.into())
             },
-            |window, cx| cx.new(|cx| Workspace::new(opened, window, cx)),
+            |window, cx| {
+                window.on_window_should_close(cx, can_close);
+                cx.new(|cx| Workspace::new(opened, window, cx))
+            },
         )
         .unwrap();
         cx.activate(true);

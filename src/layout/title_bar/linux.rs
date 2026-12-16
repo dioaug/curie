@@ -12,6 +12,7 @@ use crate::assets::{
 use crate::layout::main_content::ROOT_PADDING;
 use crate::layout::window_frame::round_window_top;
 use crate::theme::colors::{selection, surface};
+use crate::workspace::close_window;
 
 const BUTTON_SIZE: Pixels = px(24.);
 const BUTTON_GAP: Pixels = px(8.);
@@ -63,7 +64,7 @@ pub fn linux_bar(
             let dragging = dragging.clone();
             move |event, window, cx| {
                 if event.click_count == 2 {
-                    run(settings.double_click, event.position, controls, window);
+                    run(settings.double_click, event.position, controls, window, cx);
                 } else {
                     dragging.update(cx, |d, _| *d = true);
                 }
@@ -83,8 +84,8 @@ pub fn linux_bar(
                 window.start_window_move();
             }
         })
-        .on_mouse_down(MouseButton::Right, move |event, window, _| {
-            run(Action::Menu, event.position, controls, window)
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            run(Action::Menu, event.position, controls, window, cx)
         })
         .when(!settings.left.is_empty(), |d| {
             d.child(buttons(&settings.left))
@@ -103,12 +104,18 @@ fn supported(button: Button, controls: WindowControls) -> bool {
     }
 }
 
-fn run(action: Action, position: Point<Pixels>, controls: WindowControls, window: &mut Window) {
+fn run(
+    action: Action,
+    position: Point<Pixels>,
+    controls: WindowControls,
+    window: &mut Window,
+    cx: &mut App,
+) {
     match action {
         Action::Maximize if controls.maximize => window.zoom_window(),
         Action::Minimize if controls.minimize => window.minimize_window(),
         Action::Menu if controls.window_menu => window.show_window_menu(position),
-        Action::Close => window.remove_window(),
+        Action::Close => close_window(window, cx),
         _ => {}
     }
 }
@@ -131,10 +138,10 @@ fn title_button(button: Button, maximized: bool, color: u32) -> impl IntoElement
         .rounded_full()
         .bg(rgba(selection::MUTED))
         .hover(|style| style.bg(rgba(surface::RAISED1_OVERLAY)))
-        .on_click(move |_, window, _| match button {
+        .on_click(move |_, window, cx| match button {
             Button::Minimize => window.minimize_window(),
             Button::Maximize => window.zoom_window(),
-            Button::Close => window.remove_window(),
+            Button::Close => close_window(window, cx),
         })
         .child(svg().path(icon).size(ICON_SIZE).text_color(rgb(color)))
 }

@@ -105,12 +105,13 @@ impl Workspace {
     /// Nothing typed is lost: what's being typed is kept, as if its edit
     /// ended. Written at once, as the app won't wait.
     pub(super) fn save_before_closing(&mut self, cx: &mut App) {
-        let Some(saver) = self.saver.clone() else {
-            return;
-        };
+        // Without a file too: `has_changes` then counts it.
         for entry in &self.entries {
             entry.view.stop_typing(cx);
         }
+        let Some(saver) = self.saver.clone() else {
+            return;
+        };
         let mut file = self.snapshot(cx);
         self.add_typed_title(&mut file, cx);
         let Some((save, bytes)) = self.next_save(file) else {

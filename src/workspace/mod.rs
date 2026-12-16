@@ -1,3 +1,4 @@
+mod closing;
 mod command_list;
 pub mod command_palette;
 mod entry;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, Axis, Context, DismissEvent, Div, Entity, FocusHandle, Focusable, KeyContext,
+    App, Axis, Context, DismissEvent, Div, Entity, EntityId, FocusHandle, Focusable, KeyContext,
     ManagedView, MouseButton, ScrollHandle, SharedString, Subscription, Task, Window, actions,
     prelude::*,
 };
@@ -38,6 +39,7 @@ use crate::project::Opened;
 use crate::project::file::{Content, ProjectInfo, SavedEntry};
 use crate::project::state;
 use crate::project::store::{Saver, to_bytes};
+pub use closing::{can_close, close_window};
 use command_palette::{CommandPalette, RunCommand};
 use entry::{Entry, EntryView};
 pub use opening::window_title;
@@ -82,6 +84,9 @@ pub struct Workspace {
     entries: Vec<Entry>,
     /// Over everything.
     dialogs: Entity<Dialogs>,
+    /// The last to ask before closing the window, so closing it again doesn't
+    /// open another over it.
+    close_dialog: Option<EntityId>,
     notices: Entity<Notices>,
     /// Kept as it was given, but for `modified_at`, which follows the saves.
     project: ProjectInfo,
@@ -207,6 +212,7 @@ impl Workspace {
             sidebar_moved_at: None,
             entries: Vec::new(),
             dialogs,
+            close_dialog: None,
             notices: cx.new(|_| Notices::new()),
             project: file.project,
             saver,

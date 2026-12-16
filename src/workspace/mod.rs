@@ -3,6 +3,7 @@ pub mod command_palette;
 mod entry;
 mod opening;
 mod saving;
+mod saving_as;
 pub mod views;
 
 use std::sync::Arc;
@@ -110,6 +111,7 @@ impl Workspace {
                     this.set_mode(None, window, cx);
                     match command.run {
                         Run::OpenProject => this.pick_project(window, cx),
+                        Run::SaveProjectAs => this.pick_save_path(window, cx),
                         Run::CompactSidebar => {
                             let compact =
                                 command.value("enabled").is_some_and(|value| value == "true");

@@ -26,6 +26,7 @@ pub struct Group {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Run {
     OpenProject,
+    SaveProjectAs,
     CompactSidebar,
 }
 
@@ -321,13 +322,22 @@ pub fn catalog() -> Catalog {
                 name: "project",
                 description: "The project file",
                 section: None,
-                commands: vec![Command {
-                    name: "open",
-                    description: "Open a project file, in place of this one",
-                    args: &[],
-                    section: None,
-                    run: Run::OpenProject,
-                }],
+                commands: vec![
+                    Command {
+                        name: "open",
+                        description: "Open a project file",
+                        args: &[],
+                        section: None,
+                        run: Run::OpenProject,
+                    },
+                    Command {
+                        name: "save",
+                        description: "Save the project to a new file",
+                        args: &[],
+                        section: None,
+                        run: Run::SaveProjectAs,
+                    },
+                ],
                 groups: Vec::new(),
             },
             Group {

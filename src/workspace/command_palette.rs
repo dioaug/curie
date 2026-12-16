@@ -1380,7 +1380,7 @@ impl CommandPalette {
             .flex()
             .items_center()
             .rounded_md()
-            .border_1()
+            .border(BORDER_WIDTH)
             .border_color(border)
             .text_sm()
             .on_mouse_down(
@@ -1392,7 +1392,7 @@ impl CommandPalette {
                     .flex_none()
                     .px_1p5()
                     // Inside the border's curve.
-                    .rounded_l(px(5.))
+                    .rounded_l(px(4.))
                     .bg(if self.name_selected(i) {
                         // As a text input's selection: part of what's copied.
                         rgba(ACCENT << 8 | 0x66)

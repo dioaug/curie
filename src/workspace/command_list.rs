@@ -26,7 +26,7 @@ pub fn list_box(scroll: &ScrollHandle, rows: Vec<AnyElement>) -> Div {
         .flex_col()
         .overflow_hidden()
         // Joined to the input above it.
-        .rounded_b_lg()
+        .rounded_b_xl()
         .border(BORDER_WIDTH)
         // As the dropdown menu's.
         .border_color(rgb(surface::BORDER))

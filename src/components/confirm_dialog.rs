@@ -141,7 +141,7 @@ impl Render for ConfirmDialog {
             }))
             .flex()
             .flex_col()
-            .rounded_lg()
+            .rounded_xl()
             .border(BORDER_WIDTH)
             // As the card's dialog.
             .border_color(rgb(surface::BORDER))

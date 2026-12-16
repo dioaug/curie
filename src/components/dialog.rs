@@ -85,7 +85,8 @@ impl RenderOnce for Dialog {
             .flex()
             .flex_col()
             .p_0p5()
-            .rounded_xl()
+            // A step rounder than its content, which is `rounded_xl`.
+            .rounded_2xl()
             // Black at 80%.
             .bg(rgba(0x000000cc))
             .shadow(vec![BoxShadow {

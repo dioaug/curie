@@ -79,7 +79,7 @@ impl Render for CardDialog {
             .min_h_0()
             .flex()
             .flex_col()
-            .rounded_lg()
+            .rounded_xl()
             .border(BORDER_WIDTH)
             // As the command palette's list.
             .border_color(rgb(surface::BORDER))

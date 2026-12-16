@@ -1593,9 +1593,9 @@ impl Render for CommandPalette {
                     .py_2()
                     .map(|d| {
                         if joined {
-                            d.rounded_t_lg()
+                            d.rounded_t_xl()
                         } else {
-                            d.rounded_lg()
+                            d.rounded_xl()
                         }
                     })
                     .border(BORDER_WIDTH)

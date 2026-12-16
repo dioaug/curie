@@ -8,15 +8,16 @@ mod task_item;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Corner, DragMoveEvent, Entity, FocusHandle,
-    Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
-    SharedString, Subscription, Task as GpuiTask, Window, anchored, deferred, div, point,
+    AnyElement, App, Bounds, ClickEvent, Context, Corner, DragMoveEvent, Entity, EntityId,
+    FocusHandle, Focusable, FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollHandle, SharedString, Subscription, Task as GpuiTask, Window, anchored, deferred, div, point,
     prelude::*, px, relative, rgb, rgba, transparent_black,
 };
 
 use crate::assets::ELLIPSIS_ICON;
 use crate::components::button::{ButtonCommon, ButtonSize};
 use crate::components::checkbox::{CHECK_DURATION, checkbox};
+use crate::components::dialogs;
 use crate::components::icon_button::IconButton;
 use crate::components::key_hint::key_hint;
 use crate::components::scroll_area::{EDGE_FADE, ScrollArea, ScrollbarVisibility, scroll_y};
@@ -30,7 +31,7 @@ use crate::layout::view_tabs::{ViewTab, view_tabs};
 use crate::mode::{Mode, WorkspaceMode};
 use crate::model::task::{Filter, Task, Tasks};
 use crate::theme::BORDER_WIDTH;
-use crate::theme::colors::{self, ACCENT, surface, text};
+use crate::theme::colors::{self, cursor_border, surface, text};
 use box_select::BoxSelect;
 use crate::components::box_select::{box_select_listeners, selection_box};
 use drag::{Drag, DraggedTask, NoDragPreview};
@@ -66,8 +67,8 @@ pub struct TaskListView {
     visual_anchor: usize,
     /// Its sidebar entry's, which the workspace keeps.
     title: SharedString,
-    /// Set while the workspace has the keys: the cursor and selection show
-    /// muted, and the badge shows the workspace's mode.
+    /// Set while the workspace has the keys: the badge shows it, and the
+    /// cursor and selection show muted.
     workspace_mode: Option<WorkspaceMode>,
     /// The cursor's outline shows only while the keyboard is in use (or a
     /// task is being edited); a mouse click hides it until the next key press.
@@ -95,9 +96,9 @@ pub struct TaskListView {
     /// is known, so only paint-time styles (like the background) react to it.
     drag: Option<Drag>,
     box_select: Option<BoxSelect>,
-    /// Shown in a dialog, under what the tasks belong to, rather than as a
-    /// view of its own: see `in_dialog`.
-    in_dialog: bool,
+    /// The dialog it's shown in, under what the tasks belong to, rather than
+    /// as a view of its own: see `in_dialog`.
+    dialog: Option<EntityId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -178,7 +179,7 @@ impl TaskListView {
             task_menu: None,
             drag: None,
             box_select: None,
-            in_dialog: false,
+            dialog: None,
             _subscriptions,
         }
     }
@@ -186,19 +187,19 @@ impl TaskListView {
     /// For a dialog, which shows what the tasks belong to above them: no
     /// title of its own, and the dialog's padding. Its footer, with the mode,
     /// is the dialog's. Esc with nothing to leave goes on to close it.
-    pub fn in_dialog(mut self) -> Self {
-        self.in_dialog = true;
+    pub fn in_dialog(mut self, dialog: EntityId) -> Self {
+        self.dialog = Some(dialog);
         self
     }
 
     /// How far the list's ends fade: less in a dialog, which is short.
     fn edge_fade(&self) -> Pixels {
-        if self.in_dialog { EDGE_FADE * 0.65 } else { EDGE_FADE }
+        if self.dialog.is_some() { EDGE_FADE * 0.65 } else { EDGE_FADE }
     }
 
     /// A step lighter than what the view is on.
     fn hover_background(&self) -> u32 {
-        if self.in_dialog { surface::RAISED2 } else { surface::RAISED1 }
+        if self.dialog.is_some() { surface::RAISED2 } else { surface::RAISED1 }
     }
 
     pub fn tasks(&self) -> &Tasks {
@@ -430,8 +431,9 @@ impl Render for TaskListView {
 
         // Only the cursor's row then has a menu, for the whole selection.
         let selecting_many = self.selecting_many();
-        // Mutes the selection, as the command input does: the menu acts on it.
+        // Mutes the selection, as a dialog does: the menu acts on it.
         let selection_menu_open = selecting_many && self.task_menu.is_some();
+        let list_muted = dialogs::is_muted(self.workspace_mode, self.dialog, cx);
 
         // `i` indexes `tasks`; `position` is the row's place in the list.
         let items = visible.iter().enumerate().map(|(position, &i)| {
@@ -529,17 +531,11 @@ impl Render for TaskListView {
 
             // Every row has a border so the cursor's outline doesn't shift layout.
             let border: Hsla = if menu_open {
-                // Like a selection behind the command input: muted, so it
-                // doesn't compete with the menu.
-                rgb(surface::BORDER_MUTED).into()
+                // Like the cursor under a dialog: muted, so it doesn't
+                // compete with the menu.
+                cursor_border(true).into()
             } else if cursor_task == Some(i) {
-                // Muted while the command input or the sidebar has the keys,
-                // so it doesn't compete with them.
-                if self.workspace_mode.is_some() {
-                    rgb(surface::BORDER_MUTED).into()
-                } else {
-                    rgb(ACCENT).into()
-                }
+                cursor_border(list_muted).into()
             } else {
                 transparent_black()
             };
@@ -579,13 +575,7 @@ impl Render for TaskListView {
                     |d| d.opacity(0.4),
                 )
                 .border_color(border)
-                .when(selected, |d| {
-                    if self.workspace_mode.is_some() || muted {
-                        d.bg(rgba(colors::selection::MUTED))
-                    } else {
-                        d.bg(rgba(colors::selection::STRONG))
-                    }
-                })
+                .when(selected, |d| d.bg(colors::selection::background(list_muted || muted)))
                 .cursor_pointer()
                 .map(|d| {
                     if editing {
@@ -727,7 +717,7 @@ impl Render for TaskListView {
             .child(mode_indicator)
             .child(filter_tabs);
 
-        let in_dialog = self.in_dialog;
+        let in_dialog = self.dialog.is_some();
         self.on_actions(main_content_wrapper(), cx)
             // Under the dialog's other content: the height it leaves.
             .when(in_dialog, |d| d.h_auto().flex_1().min_h_0())

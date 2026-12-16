@@ -5,6 +5,7 @@ use gpui::{
 
 use super::button::{Button, ButtonCommon, ButtonVariant};
 use super::dialog::Dialog;
+use super::dialogs;
 use crate::theme::BORDER_WIDTH;
 use crate::theme::colors::{surface, text};
 
@@ -26,8 +27,8 @@ enum Choice {
     Confirm,
 }
 
-/// Asks before doing something. To be shown with `Workspace::open_dialog`:
-/// either button closes it, and Esc or a click outside is as Cancel.
+/// Asks before doing something. To be shown with `dialogs::open`: either button
+/// closes it, and Esc or a click outside is as Cancel.
 pub struct ConfirmDialog {
     focus_handle: FocusHandle,
     title: SharedString,
@@ -84,7 +85,8 @@ impl ConfirmDialog {
         };
         Button::new(id, label)
             .variant(variant)
-            .focused(self.focused == choice)
+            // Not under another dialog, which has the keys.
+            .focused(self.focused == choice && dialogs::top(cx) == Some(cx.entity_id()))
             .on_click(cx.listener(move |this, _, window, cx| this.press(choice, window, cx)))
     }
 }

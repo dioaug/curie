@@ -33,7 +33,8 @@ impl CardDialog {
             .card(column, card)
             .map(|card| card.tasks.clone())
             .unwrap_or_default();
-        let tasks = cx.new(|cx| TaskListView::new(card_tasks, window, cx).in_dialog());
+        let dialog = cx.entity_id();
+        let tasks = cx.new(|cx| TaskListView::new(card_tasks, window, cx).in_dialog(dialog));
         // Back to the card as they change, so its progress keeps up behind.
         let _subscription = cx.observe(&tasks, |this, _, cx| this.save_tasks(cx));
         // A task still being typed when the dialog closes is kept, as it

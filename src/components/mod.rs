@@ -3,6 +3,7 @@ pub mod button;
 pub mod checkbox;
 pub mod confirm_dialog;
 pub mod dialog;
+pub mod dialogs;
 pub mod dropdown_menu;
 pub mod icon_button;
 pub mod key_hint;

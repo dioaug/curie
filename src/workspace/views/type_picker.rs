@@ -5,6 +5,7 @@ use gpui::{
 
 use crate::actions::{MoveDown, MoveToBottom, MoveToTop, MoveUp};
 use crate::assets::PLACEHOLDER_ICON;
+use crate::components::dialogs;
 use crate::layout::main_content::{
     FOOTER_PADDING, ROOT_PADDING, faded_in_switch_mode, main_content, main_content_footer,
     main_content_header, main_content_wrapper,
@@ -81,7 +82,7 @@ impl Focusable for TypePicker {
 
 impl Render for TypePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_keys = self.workspace_mode.is_none();
+        let muted = dialogs::is_muted(self.workspace_mode, None, cx);
         let buttons = ViewType::ALL.into_iter().enumerate().map(|(i, view_type)| {
             nav_button(
                 ("view-type", i),
@@ -89,7 +90,7 @@ impl Render for TypePicker {
                 None,
                 view_type.label(),
             )
-            .cursor(has_keys && i == self.cursor)
+            .cursor(!muted && i == self.cursor)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Picked(view_type))))
         });
         let header = div()

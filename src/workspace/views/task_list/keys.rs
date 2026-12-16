@@ -117,7 +117,7 @@ impl TaskListView {
             return;
         }
         // Nothing to leave: on to the dialog, which closes.
-        if self.in_dialog && self.mode == Mode::Normal {
+        if self.dialog.is_some() && self.mode == Mode::Normal {
             cx.propagate();
             return;
         }

@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Div, Entity,
+    AnyElement, App, Bounds, ClipboardItem, Context, DismissEvent, DispatchPhase, Div, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
     SharedString, Subscription, Window, actions, canvas, div, prelude::*, px, rgb, rgba,
@@ -8,6 +8,7 @@ use gpui::{
 use super::command_list::{
     arg_item, choice_item, command_item, group_item, info_item, list_box, primary, section_header,
 };
+use crate::components::dialog::Dialog;
 use crate::components::text_input::{
     Edited, Submit, TextInput, next_boundary, next_word_end, previous_boundary,
     previous_word_start,
@@ -57,7 +58,7 @@ actions!(
 
 /// Command mode's input and the list below it, like Discord's slash
 /// commands. The input's text starts with `:`, as in Vim; erasing that emits
-/// `Dismiss`. The rest searches the commands. Picking one puts a field for
+/// `DismissEvent`. The rest searches the commands. Picking one puts a field for
 /// each argument it needs in the input, and a count of the optional ones;
 /// past the fields, the list offers the rest. A selection can run from one
 /// field into the next, as on one line; it copies as the command is typed,
@@ -114,11 +115,9 @@ impl RunCommand {
     }
 }
 
-/// The `:` was erased.
-pub struct Dismiss;
-
 impl EventEmitter<RunCommand> for CommandPalette {}
-impl EventEmitter<Dismiss> for CommandPalette {}
+/// The `:` was erased, or there was a click outside.
+impl EventEmitter<DismissEvent> for CommandPalette {}
 
 /// Which input has the keys; ordered as they're shown.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -485,7 +484,7 @@ impl CommandPalette {
     fn query_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.query.read(cx).text().clone();
         let Some(query) = query.strip_prefix(':') else {
-            cx.emit(Dismiss);
+            cx.emit(DismissEvent);
             return;
         };
         // A space after a command's name picks it, as in Discord; so does
@@ -1525,7 +1524,7 @@ impl Render for CommandPalette {
         let rows = self.rows(position, cx);
         let list = (!rows.is_empty()).then(|| self.render_list(&rows, position, cx));
         let joined = list.is_some();
-        div()
+        let content = div()
             .track_focus(&self.focus_handle)
             .key_context("CommandPalette")
             .on_action(
@@ -1621,6 +1620,9 @@ impl Render for CommandPalette {
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .child(list),
                 )
-            })
+            });
+        Dialog::new(content)
+            .undimmed()
+            .on_dismiss(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
     }
 }

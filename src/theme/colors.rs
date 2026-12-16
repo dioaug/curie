@@ -1,3 +1,5 @@
+use gpui::{Rgba, rgb};
+
 pub const ACCENT: u32 = 0x90ff40;
 pub const DANGER: u32 = 0xe06c75;
 /// `DANGER` at about 20% over `surface::BASE`: opaque, for what lies over
@@ -38,7 +40,15 @@ pub const NEW_MODE: u32 = 0xe5c07b;
 pub const COMMAND_MODE: u32 = surface::RAISED1_OVERLAY;
 pub const SWITCH_MODE: u32 = 0x61afef;
 
+/// The outline of a view's cursor; `muted` while the keys are elsewhere: see
+/// `dialogs::is_muted`.
+pub fn cursor_border(muted: bool) -> Rgba {
+    rgb(if muted { surface::BORDER_MUTED } else { ACCENT })
+}
+
 pub mod selection {
+    use gpui::{Rgba, rgba};
+
     use super::ACCENT;
 
     pub const BG: u32 = ACCENT << 8 | 0x12;
@@ -49,4 +59,9 @@ pub mod selection {
     pub const MUTED: u32 = 0xffffff0d;
     pub const BOX: u32 = ACCENT << 8 | 0x1a;
     pub const BOX_BORDER: u32 = ACCENT << 8 | 0x80;
+
+    /// Behind what's selected in a view; `muted` as its cursor.
+    pub fn background(muted: bool) -> Rgba {
+        rgba(if muted { MUTED } else { STRONG })
+    }
 }

@@ -18,6 +18,7 @@ use crate::actions::{
     NewBelow, NextTab, PrevTab, ToggleVisual,
 };
 use crate::components::box_select::{box_select_listeners, is_box_drawn, selection_box};
+use crate::components::dialogs;
 use crate::components::scroll_area::{
     EDGE_FADE, ScrollArea, edge_fades, rerender_on_scroll_change, reveal_item,
 };
@@ -32,7 +33,7 @@ use crate::mode::{Mode, WorkspaceMode};
 use crate::model::board::{Board, Card, CardRun, Column, join_runs, remove_runs, shift_runs};
 use crate::model::task::Tasks;
 use crate::theme::BORDER_WIDTH;
-use crate::theme::colors::{ACCENT, NEW_MODE, selection, surface, text};
+use crate::theme::colors::{ACCENT, NEW_MODE, cursor_border, selection, surface, text};
 use box_select::BoxSelect;
 use card::{CardEditors, ProgressSlide, card, new_card};
 
@@ -787,13 +788,10 @@ impl BoardView {
     }
 
     fn render_column(&self, c: usize, column: &Column, cx: &mut Context<Self>) -> AnyElement {
-        // Muted while the command palette or the sidebar has the keys, as
-        // the task list's cursor is.
-        let cursor_color = if self.workspace_mode.is_some() {
-            rgb(surface::BORDER_MUTED)
-        } else {
-            rgb(ACCENT)
-        };
+        // Muted while the sidebar or a dialog has the keys, as the task
+        // list's cursor is.
+        let muted = dialogs::is_muted(self.workspace_mode, None, cx);
+        let cursor_color = cursor_border(muted);
         // On the Columns tab the cursor is on the whole column, not a card.
         // New mode's card or column takes its place.
         let adding = self.mode == Mode::New;
@@ -833,14 +831,7 @@ impl BoardView {
                     } else {
                         transparent_black().into()
                     })
-                    .when(selected, |d| {
-                        // Muted, as the cursor, while the workspace has the keys.
-                        if self.workspace_mode.is_some() {
-                            d.bg(rgba(selection::MUTED))
-                        } else {
-                            d.bg(rgba(selection::STRONG))
-                        }
-                    })
+                    .when(selected, |d| d.bg(selection::background(muted)))
                     // Clicks on the card being edited are for its inputs.
                     // While one is added, a click only leaves New mode: the
                     // card added can move this one along.
@@ -898,9 +889,7 @@ impl BoardView {
                 transparent_black().into()
             })
             .bg(match column.color {
-                // Muted, as the cursor, while the workspace has the keys.
-                _ if selected && self.workspace_mode.is_some() => rgba(selection::MUTED),
-                _ if selected => rgba(selection::STRONG),
+                _ if selected => selection::background(muted),
                 // Its color at 8%, over the window's.
                 Some(color) => rgba(color << 8 | 0x14),
                 // White at 6%, as its cards.

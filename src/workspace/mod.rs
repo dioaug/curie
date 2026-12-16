@@ -8,8 +8,8 @@ pub mod views;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, Context, DismissEvent, Div, Entity, FocusHandle, Focusable, KeyContext,
-    ManagedView, MouseButton, SharedString, Subscription, Task, Window, actions, div, prelude::*,
+    App, Context, Div, Entity, EntityId, FocusHandle, Focusable, KeyContext, ManagedView,
+    MouseButton, SharedString, Subscription, Task, Window, actions, prelude::*,
 };
 
 use crate::actions::{
@@ -17,7 +17,7 @@ use crate::actions::{
 };
 use crate::assets::{PLACEHOLDER_ICON, entry_icon_path};
 use crate::components::confirm_dialog::ConfirmDialog;
-use crate::components::dialog::Dialog;
+use crate::components::dialogs::{self, Closed, Dialogs};
 use crate::components::notice::{Notice, Notices};
 use crate::components::text_input::{Submit, TextInput};
 use crate::layout::app_wrapper::{app_body, app_wrapper, view_area};
@@ -32,7 +32,7 @@ use crate::project::Opened;
 use crate::project::file::{Content, ProjectInfo, SavedEntry};
 use crate::project::state;
 use crate::project::store::{Saver, to_bytes};
-use command_palette::{CommandPalette, Dismiss, RunCommand};
+use command_palette::{CommandPalette, RunCommand};
 use entry::{Entry, EntryView};
 pub use opening::window_title;
 use views::board::card_dialog::CardDialog;
@@ -71,8 +71,8 @@ pub struct Workspace {
     sidebar_cursor: usize,
     sidebar_compact: bool,
     entries: Vec<Entry>,
-    /// Over everything, with the keys, until it's closed.
-    dialog: Option<OpenDialog>,
+    /// Over everything; the command palette is one of them.
+    dialogs: Entity<Dialogs>,
     notices: Entity<Notices>,
     /// Kept as it was given, but for `modified_at`, which follows the saves.
     project: ProjectInfo,
@@ -87,12 +87,6 @@ pub struct Workspace {
     _subscriptions: Vec<Subscription>,
 }
 
-struct OpenDialog {
-    view: AnyView,
-    /// Its `DismissEvent`, which closes it.
-    _subscription: Subscription,
-}
-
 impl Workspace {
     pub fn new(opened: Opened, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Opened {
@@ -104,6 +98,7 @@ impl Workspace {
         let focus_handle = cx.focus_handle();
         let command_palette = cx.new(|cx| CommandPalette::new(catalog(), window, cx));
         let command_focus = command_palette.focus_handle(cx);
+        let dialogs = cx.new(Dialogs::new);
         let title_editor = cx.new(|cx| TextInput::new("Title", cx).plain());
         let title_focus = title_editor.focus_handle(cx);
         let _subscriptions = vec![
@@ -122,13 +117,9 @@ impl Workspace {
                     }
                 },
             ),
-            cx.subscribe_in(
-                &command_palette,
-                window,
-                |this, _, _: &Dismiss, window, cx| {
-                    this.set_mode(None, window, cx);
-                },
-            ),
+            cx.subscribe_in(&dialogs, window, |this, _, &Closed(dialog), window, cx| {
+                this.dialog_closed(dialog, window, cx)
+            }),
             cx.subscribe_in(&title_editor, window, |this, _, _: &Submit, window, cx| {
                 this.finish_title(window, cx);
             }),
@@ -137,7 +128,7 @@ impl Workspace {
             // which gpui reports as a blur too: the keys come back to it.
             cx.on_focus_out(&command_focus, window, |this, _, window, cx| {
                 if window.is_window_active() && this.mode == Some(WorkspaceMode::Command) {
-                    this.mode_ended(cx);
+                    this.close_command_palette(window, cx);
                 }
             }),
             cx.on_blur(&title_focus, window, |this, window, cx| {
@@ -157,9 +148,12 @@ impl Workspace {
                 }
             }),
             // A click outside the view and its inputs (e.g. on the sidebar)
-            // lands here: outside Switch mode, the keys belong to the view.
+            // lands here: outside Switch mode, the keys belong to the view, or
+            // to the dialog over it.
             cx.on_focus(&focus_handle, window, |this, window, cx| {
-                if this.mode != Some(WorkspaceMode::Switch) {
+                if this.mode != Some(WorkspaceMode::Switch)
+                    && !this.dialogs.read(cx).focus_top(window)
+                {
                     window.focus(&this.open_view().focus_handle(cx));
                 }
             }),
@@ -185,7 +179,7 @@ impl Workspace {
             sidebar_cursor: 0,
             sidebar_compact: state::compact_sidebar(),
             entries: Vec::new(),
-            dialog: None,
+            dialogs,
             notices: cx.new(|_| Notices::new()),
             project: file.project,
             saver,
@@ -297,8 +291,7 @@ impl Workspace {
         })
     }
 
-    /// Shows `view` over everything, and gives it the keys. It draws itself
-    /// in a `Dialog`, as it likes; Esc or its `DismissEvent` closes it.
+    /// `dialogs::open`, leaving any mode first.
     pub fn open_dialog<V: ManagedView>(
         &mut self,
         view: Entity<V>,
@@ -308,28 +301,29 @@ impl Workspace {
         if self.mode.is_some() {
             self.set_mode(None, window, cx);
         }
-        let _subscription =
-            cx.subscribe_in(&view, window, |this, _, _: &DismissEvent, window, cx| {
-                this.close_dialog(window, cx)
-            });
-        window.focus(&view.focus_handle(cx));
-        self.dialog = Some(OpenDialog {
-            view: view.into(),
-            _subscription,
-        });
-        cx.notify();
+        dialogs::open(view, window, cx);
     }
 
     pub fn show_notice(&self, notice: Notice, cx: &mut Context<Self>) {
         self.notices.update(cx, |notices, cx| notices.show(notice, cx));
     }
 
-    /// The keys go back to the open view.
-    fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.take().is_some() {
-            window.focus(&self.open_view().focus_handle(cx));
-            cx.notify();
+    /// Closing the command palette, by any route, ends its mode. With no
+    /// dialog left, the keys go back to the open view, unless a mode has them.
+    fn dialog_closed(&mut self, dialog: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if dialog == self.command_palette.entity_id() && self.mode == Some(WorkspaceMode::Command)
+        {
+            self.mode_ended(cx);
         }
+        if self.mode.is_none() && !dialogs::is_open(cx) {
+            window.focus(&self.open_view().focus_handle(cx));
+        }
+    }
+
+    fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let palette = self.command_palette.entity_id();
+        self.dialogs
+            .update(cx, |dialogs, cx| dialogs.close(palette, window, cx));
     }
 
     fn set_mode(
@@ -343,12 +337,17 @@ impl Workspace {
             self.save_title(window, cx);
         }
         // Set first: moving focus away from a mode's input calls `mode_ended`.
-        self.mode = mode;
+        let left = std::mem::replace(&mut self.mode, mode);
+        if left == Some(WorkspaceMode::Command) {
+            self.close_command_palette(window, cx);
+        }
         match mode {
             Some(WorkspaceMode::Switch) => window.focus(&self.focus_handle),
-            Some(WorkspaceMode::Command) => self
-                .command_palette
-                .update(cx, |palette, cx| palette.reset(window, cx)),
+            Some(WorkspaceMode::Command) => {
+                dialogs::open(self.command_palette.clone(), window, cx);
+                self.command_palette
+                    .update(cx, |palette, cx| palette.reset(window, cx))
+            }
             Some(WorkspaceMode::Edit | WorkspaceMode::New) => {
                 window.focus(&self.title_editor.focus_handle(cx))
             }
@@ -584,25 +583,6 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_title_bar = title_bar::shown(window);
-        let command_area = Dialog::new(self.command_palette.clone())
-            .undimmed()
-            .on_dismiss(cx.listener(|this, _, window, cx| this.set_mode(None, window, cx)));
-        let open_dialog = self.dialog.as_ref().map(|open| {
-            div()
-                // Over the window, as the dialog it holds.
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .key_context("Dialog")
-                // Its view can take Esc first, e.g. to ask before closing.
-                .on_action(
-                    cx.listener(|this, _: &Cancel, window, cx| this.close_dialog(window, cx)),
-                )
-                .child(open.view.clone())
-        });
-
         let content = app_wrapper(window)
             .key_context(self.key_context())
             .track_focus(&self.focus_handle)
@@ -654,20 +634,14 @@ impl Render for Workspace {
                 // taskbar.
                 d.child(title_bar(self.project.name.clone()))
             })
-            .child(self.render_body(has_title_bar, command_area, open_dialog, cx));
+            .child(self.render_body(has_title_bar, cx));
         window_frame(window, content)
     }
 }
 
 impl Workspace {
     /// The sidebar and the open view, with what lies over them.
-    fn render_body(
-        &self,
-        has_title_bar: bool,
-        command_area: Dialog,
-        open_dialog: Option<Div>,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn render_body(&self, has_title_bar: bool, cx: &mut Context<Self>) -> Div {
         app_body(has_title_bar)
             .child({
                 let editing = (self.mode == Some(WorkspaceMode::Edit)).then_some(self.editing);
@@ -702,11 +676,8 @@ impl Workspace {
                 )
             })
             .child(view_area(has_title_bar).child(self.open_view().to_any_view()))
-            // Last child, so it paints (and takes clicks) above everything else.
-            .when(self.mode == Some(WorkspaceMode::Command), |d| {
-                d.child(command_area)
-            })
-            .children(open_dialog)
+            // Last, so they paint (and take clicks) above everything else.
+            .child(self.dialogs.clone())
             .child(self.notices.clone())
     }
 }

@@ -51,12 +51,17 @@ fn bindings() -> Vec<KeyBinding> {
     const BOARD_TYPING: &str = "Board && (mode == edit || mode == new)";
 
     vec![
-        // A dialog keeps the keys till it's closed.
-        KeyBinding::new("ctrl-s", ToggleSwitchMode, Some("Workspace && !Dialog")),
+        // A dialog keeps the keys till it's closed, but for the command
+        // palette.
+        KeyBinding::new(
+            "ctrl-s",
+            ToggleSwitchMode,
+            Some("Workspace && (mode == command || !Dialog)"),
+        ),
         KeyBinding::new(
             ":",
             CommandMode,
-            Some("Workspace && mode != switch && mode != command && !TextInput && !Dialog"),
+            Some("Workspace && mode != switch && !TextInput && !Dialog"),
         ),
         KeyBinding::new("escape", Cancel, Some("Dialog")),
         KeyBinding::new("h", PrevButton, Some("ConfirmDialog")),
@@ -69,7 +74,6 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", NextButton, Some("ConfirmDialog")),
         KeyBinding::new("enter", PressButton, Some("ConfirmDialog")),
         KeyBinding::new("space", PressButton, Some("ConfirmDialog")),
-        KeyBinding::new("escape", Cancel, Some("Workspace && mode == command")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == edit")),
         KeyBinding::new("escape", Cancel, Some("Workspace && mode == new")),
         KeyBinding::new("down", SelectNext, Some("CommandPalette")),
@@ -239,11 +243,12 @@ mod tests {
     const EDIT: &[&str] = &["Workspace", "TaskList mode=edit", "TextInput"];
     const NEW: &[&str] = &["Workspace", "TaskList mode=new", "TextInput"];
     const SWITCH: &[&str] = &["Workspace mode=switch"];
-    const COMMAND: &[&str] = &["Workspace mode=command", "CommandPalette", "TextInput"];
+    const COMMAND: &[&str] =
+        &["Workspace mode=command", "Dialog", "CommandPalette", "TextInput"];
     const DIALOG: &[&str] = &["Workspace", "Dialog"];
     const CONFIRM: &[&str] = &["Workspace", "Dialog", "ConfirmDialog"];
     /// A selection across the palette's fields: the palette has the keys.
-    const PALETTE: &[&str] = &["Workspace mode=command", "CommandPalette"];
+    const PALETTE: &[&str] = &["Workspace mode=command", "Dialog", "CommandPalette"];
     /// A sidebar item's title being edited.
     const TITLE: &[&str] = &["Workspace mode=edit", "TextInput"];
     /// A new sidebar item's title being typed.

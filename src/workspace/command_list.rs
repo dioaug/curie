@@ -102,7 +102,7 @@ pub fn command_item(id: impl Into<ElementId>, command: &Command, selected: bool)
     item(id, selected)
         .group(ITEM)
         .child(title_line(title, command.section.unwrap_or("")))
-        .child(description(command.description))
+        .child(description_below(command.description))
 }
 
 /// Its name, with a mark that it holds more, and its section at the right;
@@ -121,7 +121,7 @@ pub fn group_item(id: impl Into<ElementId>, group: &ListedGroup, selected: bool)
         .child(div().text_color(primary(0.5)).child("\u{203a}"));
     item(id, selected)
         .child(title_line(title, group.section.unwrap_or("")))
-        .child(description(group.description))
+        .child(description_below(group.description))
 }
 
 /// An argument to add: its name, what it takes and its description.
@@ -190,7 +190,7 @@ fn arg_details(arg: &Arg) -> Div {
         .flex()
         .flex_col()
         .child(title_line(name, kind_label(&arg.kind)))
-        .child(description(arg.description))
+        .child(description_below(arg.description))
 }
 
 /// `title` with `label` at the right.
@@ -212,6 +212,11 @@ fn title_line(title: impl IntoElement, label: &'static str) -> Div {
 
 fn description(description: &'static str) -> Div {
     div().text_xs().text_color(primary(0.6)).child(description)
+}
+
+/// For under a title: closer to it than their line heights leave it.
+fn description_below(text: &'static str) -> Div {
+    description(text).mt(px(-4.))
 }
 
 fn kind_label(kind: &ArgKind) -> &'static str {

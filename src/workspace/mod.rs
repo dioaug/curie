@@ -85,10 +85,12 @@ pub struct Workspace {
     notices: Entity<Notices>,
     /// Kept as it was given, but for `modified_at`, which follows the saves.
     project: ProjectInfo,
-    /// `None` while the project mustn't be saved.
+    /// `None` till the user saves the project to a file: it's nowhere else.
     saver: Option<Arc<Saver>>,
-    /// What was last written, to tell whether there's anything new to save.
+    /// What was last written, or opened, to tell whether there's anything new to save.
     last_written: Option<Vec<u8>>,
+    /// There are changes not on disk: waiting to be saved, or that couldn't be.
+    unsaved: bool,
     /// How many saves have been made: each save's number.
     saves: u64,
     /// The save waiting for changes to stop; dropping it cancels it.
@@ -101,7 +103,6 @@ impl Workspace {
         let Opened {
             file,
             saver,
-            on_disk,
             error,
         } = opened;
         let focus_handle = cx.focus_handle();
@@ -210,6 +211,7 @@ impl Workspace {
             project: file.project,
             saver,
             last_written: None,
+            unsaved: false,
             saves: 0,
             pending_save: None,
             _subscriptions,
@@ -226,11 +228,8 @@ impl Workspace {
             this.add_entry("Untitled".into(), window, cx);
         }
         window.focus(&this.open_view().focus_handle(cx));
-        if on_disk {
-            this.last_written = Some(to_bytes(&this.snapshot(cx)));
-        } else {
-            this.save_soon(cx);
-        }
+        // A new project counts too: there's nothing in it to lose yet.
+        this.last_written = Some(to_bytes(&this.snapshot(cx)));
         if let Some(error) = error {
             this.show_notice(Notice::error(error.title).detail(error.detail), cx);
         }
@@ -760,10 +759,14 @@ impl Workspace {
                 view_area(has_title_bar)
                     .child(self.open_view().to_any_view())
                     // Outside the view, so its keys aren't the view's too.
-                    .child(self.open_view().footer(cx).when(
-                        self.mode == Some(WorkspaceMode::Command),
-                        |footer| footer.command(self.command_palette.clone()),
-                    )),
+                    .child(
+                        self.open_view()
+                            .footer(cx)
+                            .unsaved(self.unsaved || self.saver.is_none())
+                            .when(self.mode == Some(WorkspaceMode::Command), |footer| {
+                                footer.command(self.command_palette.clone())
+                            }),
+                    ),
             )
             // Last, so they paint (and take clicks) above everything else.
             .child(self.dialogs.clone())

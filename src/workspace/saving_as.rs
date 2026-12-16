@@ -1,4 +1,4 @@
-//! Saving the project to another file, which it goes on in.
+//! Saving the project to a file, its first or another, which it goes on in.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,16 +11,17 @@ use crate::components::confirm_dialog::ConfirmDialog;
 use crate::components::dialogs;
 use crate::components::notice::Notice;
 use crate::project::file::now;
-use crate::project::store::{Saver, backup_path, default_path, to_bytes};
+use crate::project::store::{Saver, backup_path, documents_dir, to_bytes};
 use crate::project::{same_file, state};
 
 impl Workspace {
     /// The system's dialog for where, then saves there.
     pub(super) fn pick_save_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.saver.as_ref().map(|saver| saver.path().to_owned());
-        let directory = current
-            .or_else(default_path)
-            .and_then(|path| path.parent().map(Path::to_owned))
+        let directory = self
+            .saver
+            .as_ref()
+            .and_then(|saver| saver.path().parent().map(Path::to_owned))
+            .or_else(documents_dir)
             .unwrap_or_default();
         let name = format!("{}.curie", self.project.name);
         let picked = file_picker::pick_new_project(&directory, &name, window);
@@ -91,6 +92,7 @@ impl Workspace {
         self.show_notice(notice, cx);
         self.project = file.project;
         self.last_written = Some(bytes);
+        self.unsaved = false;
         self.saver = Some(Arc::new(saver));
         window.set_window_title(&window_title(&self.project));
         cx.notify();

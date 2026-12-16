@@ -1,5 +1,5 @@
 //! Saving the workspace's project: a moment after changes stop, and before
-//! the app closes.
+//! the app closes; but only once the user has saved it to a file.
 
 use std::io;
 use std::time::Duration;
@@ -24,11 +24,20 @@ impl Workspace {
         if self.saver.is_none() {
             return;
         }
+        // Once there's something to save, there's no need to look again till
+        // it's saved.
+        if !self.unsaved && self.has_changes(cx) {
+            self.set_unsaved(true, cx);
+        }
         self.pending_save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
             let Ok(Some((saver, save, bytes))) = this.update(cx, |this, cx| {
                 let file = this.snapshot(cx);
-                let (save, bytes) = this.next_save(file)?;
+                let Some((save, bytes)) = this.next_save(file) else {
+                    // Changed, and changed back.
+                    this.set_unsaved(false, cx);
+                    return None;
+                };
                 Some((this.saver.clone()?, save, bytes))
             }) else {
                 return;
@@ -45,7 +54,10 @@ impl Workspace {
     /// closing, tries again.
     fn written(&mut self, written: io::Result<Vec<u8>>, cx: &mut Context<Self>) {
         match written {
-            Ok(bytes) => self.last_written = Some(bytes),
+            Ok(bytes) => {
+                self.last_written = Some(bytes);
+                self.set_unsaved(false, cx);
+            }
             Err(error) => {
                 let path = self
                     .saver
@@ -57,6 +69,19 @@ impl Workspace {
                     cx,
                 );
             }
+        }
+    }
+
+    /// Whether the project differs from its file, or if it has none, from how
+    /// it began.
+    pub(super) fn has_changes(&self, cx: &App) -> bool {
+        self.last_written.as_deref() != Some(&to_bytes(&self.snapshot(cx))[..])
+    }
+
+    fn set_unsaved(&mut self, unsaved: bool, cx: &mut Context<Self>) {
+        if self.unsaved != unsaved {
+            self.unsaved = unsaved;
+            cx.notify();
         }
     }
 
@@ -89,10 +114,14 @@ impl Workspace {
         let mut file = self.snapshot(cx);
         self.add_typed_title(&mut file, cx);
         let Some((save, bytes)) = self.next_save(file) else {
+            self.unsaved = false;
             return;
         };
         match saver.write(save, &bytes) {
-            Ok(()) => self.last_written = Some(bytes),
+            Ok(()) => {
+                self.last_written = Some(bytes);
+                self.unsaved = false;
+            }
             Err(error) => eprintln!("Couldn't save {}: {error}", saver.path().display()),
         }
     }

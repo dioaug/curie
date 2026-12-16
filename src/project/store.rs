@@ -6,12 +6,11 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
 
-use super::file::{NEW_PROJECT_NAME, ProjectFile, VERSION};
+use super::file::{ProjectFile, VERSION};
 
-/// A new project's, if it's free, in a folder the user sees.
-pub fn default_path() -> Option<PathBuf> {
-    let documents = dirs::document_dir().or_else(|| Some(dirs::home_dir()?.join("Documents")))?;
-    Some(documents.join("curie-projects").join(format!("{NEW_PROJECT_NAME}.curie")))
+/// Where a project is first offered to be saved.
+pub fn documents_dir() -> Option<PathBuf> {
+    dirs::document_dir().or_else(dirs::home_dir)
 }
 
 /// Where the last version of the project at `path` is kept, out of the user's

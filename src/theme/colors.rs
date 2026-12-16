@@ -40,6 +40,9 @@ pub const NEW_MODE: u32 = 0xe5c07b;
 pub const COMMAND_MODE: u32 = surface::RAISED1_OVERLAY;
 pub const SWITCH_MODE: u32 = 0x61afef;
 
+/// The footer's mark that the project has changes not on disk.
+pub const UNSAVED: u32 = 0xe5c07b;
+
 /// The outline of a view's cursor; `muted` while the keys are elsewhere: see
 /// `dialogs::is_muted`.
 pub fn cursor_border(muted: bool) -> Rgba {

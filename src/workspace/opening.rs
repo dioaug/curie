@@ -2,12 +2,14 @@
 
 use std::path::PathBuf;
 
-use gpui::{Context, Window};
+use gpui::{App, AppContext, Context, Window};
 
 use super::{Workspace, file_picker};
+use crate::components::confirm_dialog::ConfirmDialog;
+use crate::components::dialogs;
 use crate::components::notice::Notice;
 use crate::project::file::ProjectInfo;
-use crate::project::{open_file, same_file};
+use crate::project::{Opened, open_file, same_file, state};
 
 pub fn window_title(project: &ProjectInfo) -> String {
     format!("{} - {}", crate::APP_TITLE, project.name)
@@ -26,7 +28,8 @@ impl Workspace {
         .detach();
     }
 
-    /// A new workspace takes the window's place: this one is saved first.
+    /// This one is saved first; if it can't be, or has no file yet, it asks
+    /// before losing what's changed.
     fn open_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(saver) = &self.saver
             && same_file(saver.path(), &path)
@@ -41,6 +44,27 @@ impl Workspace {
             }
         };
         self.save_before_closing(cx);
+        if !self.has_changes(cx) {
+            self.replace_with(opened, window, cx);
+            return;
+        }
+        let title = format!("Discard the changes to \"{}\"?", self.project.name);
+        let description = "They haven't been saved to a file, and will be lost.";
+        // Weak: the workspace holds the dialog, which holds this.
+        let this = cx.weak_entity();
+        let replace = move |window: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.replace_with(opened, window, cx))
+                .ok();
+        };
+        let dialog = cx.new(|cx| ConfirmDialog::new(title, description, replace, cx).danger());
+        dialogs::open(dialog, window, cx);
+    }
+
+    /// A new workspace takes the window's place.
+    fn replace_with(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(saver) = &opened.saver {
+            state::remember_opened(saver.path());
+        }
         window.set_window_title(&window_title(&opened.file.project));
         // Not while this one is being updated: the window holds it.
         window.defer(cx, move |window, cx| {

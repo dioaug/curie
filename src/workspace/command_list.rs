@@ -1,8 +1,9 @@
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Rgba,
-    ScrollHandle, Stateful, Styled, div, prelude::FluentBuilder, px, rgb, rgba,
+    ScrollHandle, Stateful, Styled, div, prelude::FluentBuilder, px, rgb, rgba, svg,
 };
 
+use crate::assets::CHEVRON_RIGHT_ICON;
 use crate::components::scroll_area::ScrollArea;
 use crate::model::command::{Arg, ArgKind, Command, ListedGroup};
 use crate::theme::BORDER_WIDTH;
@@ -118,7 +119,18 @@ pub fn group_item(id: impl Into<ElementId>, group: &ListedGroup, selected: bool)
                 .text_color(rgb(text::PRIMARY))
                 .child(group.name),
         )
-        .child(div().text_color(primary(0.5)).child("\u{203a}"));
+        .child(
+            svg()
+                .path(CHEVRON_RIGHT_ICON)
+                .flex_none()
+                .size(px(12.))
+                // Its own blank side, besides the gap.
+                .ml(px(-3.))
+                // Level with the middle of the name's letters.
+                .relative()
+                .top(px(1.))
+                .text_color(primary(0.5)),
+        );
     item(id, selected)
         .child(title_line(title, group.section.unwrap_or("")))
         .child(description_below(group.description))

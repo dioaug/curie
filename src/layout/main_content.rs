@@ -1,6 +1,7 @@
-use gpui::{Div, IntoElement, ParentElement, Pixels, Styled, div, px};
+use gpui::{Div, IntoElement, ParentElement, Pixels, Styled, div, px, rgba};
 
 use crate::mode::WorkspaceMode;
+use crate::theme::colors::surface;
 
 pub const ROOT_PADDING: Pixels = px(16.);
 /// At every view's sides, roomier than `ROOT_PADDING`; the titles line up
@@ -42,10 +43,19 @@ pub fn main_content(content: impl IntoElement) -> Div {
         .child(content)
 }
 
-/// Fades a band while Switch mode has the keys in the sidebar.
-pub fn faded_in_switch_mode<E: Styled>(band: E, workspace_mode: Option<WorkspaceMode>) -> E {
+/// Fades a band while Switch mode has the keys in the sidebar. Painted over it,
+/// in the view's background: gpui applies an opacity to each thing painted, not
+/// to the band as a whole, so one would weaken a scroll area's edge fades too,
+/// and show the content they hide.
+pub fn faded_in_switch_mode(band: Div, workspace_mode: Option<WorkspaceMode>) -> Div {
     if workspace_mode == Some(WorkspaceMode::Switch) {
-        band.opacity(0.4)
+        band.relative().child(
+            div()
+                .absolute()
+                .inset_0()
+                // 60% opacity: leaves 40% of the band.
+                .bg(rgba(surface::BASE << 8 | 0x99)),
+        )
     } else {
         band
     }

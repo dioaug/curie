@@ -20,6 +20,7 @@ use crate::actions::{
 use crate::components::box_select::{box_select_listeners, is_box_drawn, selection_box};
 use crate::components::confirm_dialog::deletion_description;
 use crate::components::dialogs;
+use crate::components::flash::flash;
 use crate::components::scroll_area::{
     EDGE_FADE, ScrollArea, edge_fades, new_item_bounds, rerender_on_scroll_change, reveal,
 };
@@ -145,6 +146,13 @@ impl ConfirmDelete {
 
 impl EventEmitter<ConfirmDelete> for BoardView {}
 
+/// What was just added, for its flash.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Added {
+    Card { column: usize, card: usize },
+    Column(usize),
+}
+
 /// A card's progress, changed by its tasks, as its bar slides to it.
 struct ProgressChange {
     column: usize,
@@ -212,6 +220,10 @@ pub struct BoardView {
     /// at a time: the dialog's.
     progress_change: Option<ProgressChange>,
     progress_changes: usize,
+    /// The card or column added last, and when, while it may still flash.
+    /// By position, so anything that moves or deletes cards or columns ends
+    /// it, rather than flash what takes its place.
+    added: Option<(Added, Instant)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -273,6 +285,7 @@ impl BoardView {
             column_scrolls,
             progress_change: None,
             progress_changes: 0,
+            added: None,
             _subscriptions,
         }
     }
@@ -458,6 +471,7 @@ impl BoardView {
     fn move_cards(&mut self, down: bool, cx: &mut Context<Self>) {
         let runs = self.card_runs();
         if let Some(moved) = self.board.move_card_runs(&runs, down) {
+            self.added = None;
             self.follow_cards(&runs, moved, cx);
         }
     }
@@ -467,6 +481,7 @@ impl BoardView {
     fn move_cards_across(&mut self, right: bool, cx: &mut Context<Self>) {
         let runs = self.card_runs();
         if let Some(moved) = self.board.move_card_runs_across(&runs, right) {
+            self.added = None;
             self.follow_cards(&runs, moved, cx);
         }
     }
@@ -501,6 +516,7 @@ impl BoardView {
         let Some(moved) = self.board.move_column_runs(&runs, right) else {
             return;
         };
+        self.added = None;
         shift_runs(&mut self.column_scrolls, &runs, right);
         let Some(i) = runs.iter().position(|run| run.contains(&self.column)) else {
             return;
@@ -535,6 +551,7 @@ impl BoardView {
 
     /// The selected cards or columns; in Normal mode, the cursor's.
     pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.added = None;
         match self.tab {
             BoardTab::Cards => {
                 let runs = self.card_runs();
@@ -678,6 +695,7 @@ impl BoardView {
                     },
                 );
                 self.card = at;
+                self.added = Some((Added::Card { column: self.column, card: at }, Instant::now()));
             }
             BoardTab::Columns => {
                 let title = text(&self.column_title_input);
@@ -696,6 +714,7 @@ impl BoardView {
                 self.column_scrolls.insert(at, ScrollHandle::new());
                 self.column = at;
                 self.card = 0;
+                self.added = Some((Added::Column(at), Instant::now()));
             }
         }
         self.reveal_column(self.column);
@@ -803,7 +822,18 @@ impl BoardView {
         ))
     }
 
-    fn render_column(&self, c: usize, column: &Column, cx: &mut Context<Self>) -> AnyElement {
+    /// When `added` was added, if it's what was added last.
+    fn added_at(&self, added: Added) -> Option<Instant> {
+        self.added.filter(|&(last, _)| last == added).map(|(_, at)| at)
+    }
+
+    fn render_column(
+        &self,
+        c: usize,
+        column: &Column,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Muted while the sidebar or a dialog has the keys, as the task
         // list's cursor is.
         let muted = dialogs::is_muted(self.workspace_mode, None, cx);
@@ -837,8 +867,12 @@ impl BoardView {
                     description: &self.card_description_input,
                 });
                 let slide = self.progress_change.as_ref().and_then(|p| p.slide_of(c, i));
+                let flash = flash(self.added_at(Added::Card { column: c, card: i }), window);
                 card(item, editors, slide)
                     .id(("card", i))
+                    .relative()
+                    // Last, so it's over the card's background and text alike.
+                    .when_some(flash, |d, flash| d.child(flash.rounded_lg()))
                     .border_color(if editing {
                         // As the sidebar's item being edited.
                         rgb(ACCENT)
@@ -944,6 +978,9 @@ impl BoardView {
                     .children(cards)
                     .children(empty),
             )
+            .when_some(flash(self.added_at(Added::Column(c)), window), |d, flash| {
+                d.relative().child(flash.rounded_2xl())
+            })
             .into_any_element()
     }
 
@@ -1075,7 +1112,7 @@ impl Render for BoardView {
             .columns
             .iter()
             .enumerate()
-            .map(|(c, column)| self.render_column(c, column, cx))
+            .map(|(c, column)| self.render_column(c, column, window, cx))
             .collect();
         if self.mode == Mode::New && self.tab == BoardTab::Columns {
             columns.insert(self.new_at.min(columns.len()), self.render_new_column());

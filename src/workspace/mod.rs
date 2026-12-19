@@ -258,6 +258,7 @@ impl Workspace {
             icon: entry_icon_path(&saved.icon).into(),
             color: saved.color,
             view,
+            added_at: None,
         }
     }
 
@@ -489,6 +490,7 @@ impl Workspace {
                 icon: PLACEHOLDER_ICON.into(),
                 color: None,
                 view,
+                added_at: Some(Instant::now()),
             },
         );
         self.next_id += 1;
@@ -744,6 +746,7 @@ impl Workspace {
                         color: entry.color,
                         editor: (editing == Some(i))
                             .then(|| self.title_editor.clone().into_any_element()),
+                        added_at: entry.added_at,
                     })
                     .collect();
                 let on_select = cx.entity();

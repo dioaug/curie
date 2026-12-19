@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use gpui::{AnyView, App, Entity, FocusHandle, Focusable, SharedString};
 
 use super::views::board::BoardView;
@@ -17,6 +19,9 @@ pub struct Entry {
     pub icon: SharedString,
     pub color: Option<u32>,
     pub view: EntryView,
+    /// When the user added it, for its flash; `None` for one restored from
+    /// the project.
+    pub added_at: Option<Instant>,
 }
 
 pub enum EntryView {

@@ -18,6 +18,7 @@ use crate::assets::ELLIPSIS_ICON;
 use crate::components::button::{ButtonCommon, ButtonSize};
 use crate::components::checkbox::{CHECK_DURATION, checkbox};
 use crate::components::dialogs;
+use crate::components::flash::flash;
 use crate::components::icon_button::IconButton;
 use crate::components::key_hint::key_hint;
 use crate::components::scroll_area::{EDGE_FADE, ScrollArea, ScrollbarVisibility, scroll_y};
@@ -560,6 +561,7 @@ impl Render for TaskListView {
                 && self.mode == Mode::Normal
                 && position == self.cursor
                 && !menu_open;
+            let flash = flash(task.added_at(), window);
             task_item(checkbox, label)
                 // A Visual selection reads as one block: only its outer
                 // corners are rounded.
@@ -665,6 +667,8 @@ impl Render for TaskListView {
                     )
                 })
                 .child(menu_trigger)
+                // Last, so it's over the row's background and text alike.
+                .when_some(flash, |d, flash| d.child(flash.rounded_lg()))
         });
 
         let mut rows: Vec<AnyElement> =

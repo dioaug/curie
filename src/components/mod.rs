@@ -5,6 +5,7 @@ pub mod confirm_dialog;
 pub mod dialog;
 pub mod dialogs;
 pub mod dropdown_menu;
+pub mod flash;
 pub mod icon_button;
 pub mod key_hint;
 pub mod notice;

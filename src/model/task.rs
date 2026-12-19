@@ -29,6 +29,10 @@ pub struct Task {
     /// task that started out done.
     #[serde(skip)]
     completed_at: Option<Instant>,
+    /// When it was added to its list, for the flash that shows it; like
+    /// `completed_at`, only while the app runs.
+    #[serde(skip)]
+    added_at: Option<Instant>,
 }
 
 impl Task {
@@ -37,7 +41,13 @@ impl Task {
             text: text.into(),
             done: false,
             completed_at: None,
+            added_at: None,
         }
+    }
+
+    /// `None` for tasks that were there when the list was loaded.
+    pub fn added_at(&self) -> Option<Instant> {
+        self.added_at
     }
 
     pub fn is_done(&self) -> bool {
@@ -91,8 +101,13 @@ impl Tasks {
             .count()
     }
 
+    /// Adds a new task, noting when, for its flash.
     pub fn insert(&mut self, index: usize, text: impl Into<String>) {
-        self.tasks.insert(index, Task::new(text));
+        let task = Task {
+            added_at: Some(Instant::now()),
+            ..Task::new(text)
+        };
+        self.tasks.insert(index, task);
     }
 
     /// `indices` can be in any order: removing from the back first keeps the
@@ -162,6 +177,17 @@ mod tests {
         list.insert(1, "new");
         list.insert(3, "last");
         assert_eq!(texts(&list), ["a", "new", "b", "last"]);
+    }
+
+    #[test]
+    fn only_inserted_tasks_have_an_added_at() {
+        let mut list = tasks(&["a"]);
+        list.insert(1, "new");
+        assert!(list[0].added_at().is_none());
+        assert!(list[1].added_at().is_some());
+        let json = serde_json::to_value(&list).unwrap();
+        let loaded: Tasks = serde_json::from_value(json).unwrap();
+        assert!(loaded[1].added_at().is_none());
     }
 
     #[test]

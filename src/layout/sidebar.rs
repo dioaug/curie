@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
@@ -10,6 +11,7 @@ use gpui::{
 use super::main_content::ROOT_PADDING;
 use super::title_bar::traffic_lights_center;
 use crate::components::checkbox::pending_square;
+use crate::components::flash::flash;
 use crate::components::scroll_area::{
     EDGE_FADE, ScrollArea, ScrollbarVisibility, opacity_under_fades,
 };
@@ -35,6 +37,8 @@ pub struct SidebarItem {
     pub color: Option<u32>,
     /// Shown in place of the label while the title is edited.
     pub editor: Option<AnyElement>,
+    /// See `NavButton::added_at`.
+    pub added_at: Option<Instant>,
 }
 
 /// The item Switch mode's keys act on.
@@ -100,6 +104,7 @@ pub fn sidebar(
                 .muted(true)
                 .compact(compact)
                 .editor(item.editor)
+                .added_at(item.added_at)
                 .on_click({
                     let on_select = on_select.clone();
                     let on_edit = on_edit.clone();
@@ -171,6 +176,7 @@ pub fn nav_button(
         tooltip_opacity: 1.,
         editor: None,
         pending: false,
+        added_at: None,
         on_click: None,
     }
 }
@@ -192,6 +198,7 @@ pub struct NavButton {
     tooltip_opacity: f32,
     editor: Option<AnyElement>,
     pending: bool,
+    added_at: Option<Instant>,
     on_click: Option<ClickHandler>,
 }
 
@@ -255,6 +262,12 @@ impl NavButton {
         self
     }
 
+    /// When its item was added: it flashes for a moment after.
+    fn added_at(mut self, added_at: Option<Instant>) -> Self {
+        self.added_at = added_at;
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -284,6 +297,8 @@ impl RenderOnce for NavButton {
         let label = self.label.clone();
         let editing = self.editor.is_some();
         let compact_layout = self.compact && !editing;
+        // Not while editing: a compact button's editor is positioned itself.
+        let flash = flash(self.added_at, window).filter(|_| !editing);
         let button = div()
             .id(self.id)
             .flex()
@@ -371,7 +386,9 @@ impl RenderOnce for NavButton {
                         .child(editor),
                 ),
                 None => d.when(!self.compact, |d| d.child(self.label)),
-            });
+            })
+            // Last, so it's over the button's background and text alike.
+            .when_some(flash, |d, flash| d.relative().child(flash.rounded_xl()));
 
         if self.compact && editing {
             // The compact button's place stays, empty, under it.
